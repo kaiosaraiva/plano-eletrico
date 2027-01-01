@@ -1,0 +1,390 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Plano Elétrico</title>
+<meta name="theme-color" content="#1f1f22">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<style>
+:root{--bg:#18181a;--bar:#1f1f22;--card:#27272b;--card2:#313137;--line:#3b3b42;--text:#f3f3f5;--muted:#9b9ba3;--accent:#cf8a1c;--ink:#1a1300}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer;border:0;background:none}
+button:disabled{opacity:.35}
+#app{height:100vh;height:100dvh;display:flex;flex-direction:column}
+header{display:flex;align-items:center;gap:4px;background:var(--bar);border-bottom:1px solid var(--line);padding:6px 8px;padding-top:max(6px,env(safe-area-inset-top))}
+header h1{flex:1;min-width:0;margin:0;font-size:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ib{min-width:44px;height:44px;border-radius:12px;font-size:20px}
+#stage{flex:1;position:relative;min-height:0;background:#fafaf7}
+#svg{width:100%;height:100%;display:block;touch-action:none;user-select:none;-webkit-user-select:none}
+#hint{position:absolute;top:8px;left:8px;right:8px;text-align:center;pointer-events:none}
+#hint span{display:inline-block;background:#222d;color:#fff;border-radius:999px;padding:5px 12px;font-size:13px}
+#fit{position:absolute;right:10px;bottom:10px;background:#222d;color:#fff;border-radius:12px;padding:9px 12px;font-size:13px}
+.strip{display:flex;gap:6px;overflow-x:auto;background:var(--bar);padding:6px 8px;border-top:1px solid var(--line);scrollbar-width:none;flex:none}
+.strip::-webkit-scrollbar{display:none}
+.chip{flex:none;background:var(--card2);border-radius:999px;padding:9px 14px;font-size:14px;white-space:nowrap}
+.chip.on{background:var(--accent);color:var(--ink);font-weight:700}
+.chip i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px}
+#tools{justify-content:space-around}
+#tools .chip{flex:1;text-align:center}
+#drawer{background:var(--bar);padding-bottom:env(safe-area-inset-bottom)}
+#pieces .piece{flex:none;width:94px;height:88px;border-radius:12px;background:var(--card);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;font-size:11px;line-height:1.2;text-align:center;padding:4px}
+#pieces .piece.on{outline:3px solid var(--accent)}
+#pieces svg{height:42px;max-width:84px;background:#fafaf7;border-radius:6px}
+@media(min-width:800px){
+ #main{display:flex;flex:1;min-height:0}
+ #drawer{width:320px;border-left:1px solid var(--line);overflow-y:auto}
+ #pieces{flex-wrap:wrap}
+ #cats{flex-wrap:wrap}
+}
+@media(max-width:799px){#main{display:flex;flex-direction:column;flex:1;min-height:0}}
+dialog{background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:16px;width:min(420px,92vw);max-height:85vh;padding:16px}
+dialog::backdrop{background:#0009}
+dialog h2{margin:0 0 12px;font-size:18px}
+.btn{display:block;width:100%;text-align:left;background:var(--card2);border-radius:12px;padding:13px;margin:8px 0}
+.btn.primary{background:var(--accent);color:var(--ink);font-weight:700;text-align:center}
+.row{display:flex;gap:6px;align-items:center}
+.row .btn{flex:1}
+.row .ib{background:var(--card2)}
+select,input[type=text]{width:100%;background:var(--card2);border:1px solid var(--line);border-radius:10px;padding:12px;margin:5px 0}
+</style>
+</head>
+<body>
+<div id="app">
+<header>
+ <button class="ib" id="menuBtn" aria-label="Menu">☰</button>
+ <h1 id="title"></h1>
+ <button class="ib" id="undo" aria-label="Desfazer">↶</button>
+ <button class="ib" id="redo" aria-label="Refazer">↷</button>
+</header>
+<div id="main">
+ <div id="stage">
+  <svg id="svg"><defs><pattern id="grid" width="20" height="20" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r="1" fill="#c9c9c2"/></pattern></defs><g id="world"></g></svg>
+  <div id="hint"></div>
+  <button id="fit">Centralizar</button>
+ </div>
+ <div id="drawer">
+  <div class="strip" id="context" hidden></div>
+  <div class="strip" id="tools"></div>
+  <div class="strip" id="cats"></div>
+  <div class="strip" id="pieces"></div>
+ </div>
+</div>
+</div>
+<dialog id="dlg"></dialog>
+<script>
+'use strict';
+const KEY='plano-eletrico:v1';
+const $=s=>document.querySelector(s);
+const svg=$('#svg'), world=$('#world'), dlg=$('#dlg');
+const COLORS=['#c62828','#1565c0','#2e7d32','#ef6c00','#6a1b9a','#00838f'];
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const snap=v=>Math.round(v/10)*10;
+
+const CATS={
+ 'Tomadas':[['Simples','T'],['Dupla','TT'],['Tripla','TTT']],
+ 'Interruptores':[['Simples','I'],['Duplo','II'],['Triplo','III']],
+ 'Conjuntos':[['Interruptor + tomada','IT'],['2 interruptores + tomada','IIT'],['Interruptor + 2 tomadas','ITT']],
+ 'Luz':[['Lâmpada','lamp'],['LED','led'],['Painel de LED','painel'],['Fita de LED','fita']],
+ 'Geral':[['Quadro geral','qd'],['Chuveiro','chuveiro'],['Ar-condicionado','ar']]
+};
+const NAMES={};Object.entries(CATS).forEach(([c,l])=>l.forEach(([n,t])=>NAMES[t]=c==='Tomadas'?'Tomada '+n.toLowerCase():c==='Interruptores'?'Interruptor '+n.toLowerCase():n));
+
+const newPlan=name=>({id:uid(),name,items:[],rooms:[],wires:[],circuits:['Circuito 1','Circuito 2','Circuito 3','Chuveiro','Ar-condicionado','Circuito 6']});
+let store;
+try{store=JSON.parse(localStorage.getItem(KEY))}catch(e){}
+if(!store||!store.plans||!store.plans[store.cur]){const p=newPlan('Meu plano');store={cur:p.id,plans:{[p.id]:p},custom:[]}}
+let plan=store.plans[store.cur];
+let undoStack=[],redoStack=[],mode='move',placing=null,sel=null,wireFrom=null,circuit=0,cat='Tomadas';
+let view={x:0,y:0,k:1};
+
+function save(){try{localStorage.setItem(KEY,JSON.stringify(store))}catch(e){hint('Não consegui salvar neste aparelho. Faça um backup pelo menu.')}}
+function commit(before){undoStack.push(before);if(undoStack.length>80)undoStack.shift();redoStack=[];save();render()}
+function change(fn){const before=JSON.stringify(plan);fn();commit(before)}
+function restore(from,to){if(!from.length)return;to.push(JSON.stringify(plan));plan=store.plans[store.cur]=JSON.parse(from.pop());sel=wireFrom=null;save();render()}
+
+const isBox=t=>/^[TI]+$/.test(t);
+function size(t){
+ if(isBox(t))return[t.length*30+10,46];
+ return{lamp:[40,40],led:[36,36],painel:[60,60],fita:[100,20],qd:[60,50],chuveiro:[44,44],ar:[70,34]}[t];
+}
+function glyph(t){
+ const S='fill="none" stroke="#1b1b1f" stroke-width="2" stroke-linecap="round"';
+ const[w,h]=size(t);
+ let g='';
+ if(isBox(t)){
+  g=`<rect x="${-w/2}" y="${-h/2}" width="${w}" height="${h}" rx="7" fill="#fff" stroke="#1b1b1f" stroke-width="2"/>`;
+  [...t].forEach((m,i)=>{const x=-w/2+5+i*30+15;
+   if(m==='I')g+=`<rect x="${x-9}" y="-15" width="18" height="30" rx="4" ${S}/><path d="M${x-4} -7H${x+4}" ${S}/>`;
+   else g+=`<circle cx="${x}" cy="0" r="13" ${S}/><g fill="#1b1b1f"><circle cx="${x-6}" cy="-1" r="2.4"/><circle cx="${x}" cy="3" r="2.4"/><circle cx="${x+6}" cy="-1" r="2.4"/></g>`;
+  });
+  return g;
+ }
+ if(t==='lamp')return`<circle r="19" fill="#fff" stroke="#1b1b1f" stroke-width="2"/><path d="M-13 -13L13 13M13 -13L-13 13" ${S}/>`;
+ if(t==='led')return`<circle r="17" fill="#fff8d6" stroke="#1b1b1f" stroke-width="2"/><text y="4" text-anchor="middle" font-size="12" font-weight="700" font-family="sans-serif" fill="#1b1b1f">LED</text>`;
+ if(t==='painel')return`<rect x="-30" y="-30" width="60" height="60" rx="3" fill="#fff" stroke="#1b1b1f" stroke-width="2"/><rect x="-22" y="-22" width="44" height="44" fill="#fff3b0"/><text y="4" text-anchor="middle" font-size="12" font-family="sans-serif" fill="#1b1b1f">Painel</text>`;
+ if(t==='fita')return`<rect x="-50" y="-9" width="100" height="18" rx="4" fill="#fff" stroke="#1b1b1f" stroke-width="2"/><g fill="#e0a800">${[-36,-18,0,18,36].map(x=>`<circle cx="${x}" cy="0" r="4"/>`).join('')}</g>`;
+ if(t==='qd')return`<rect x="-30" y="-25" width="60" height="50" rx="3" fill="#ffd978" stroke="#1b1b1f" stroke-width="2.5"/><text y="6" text-anchor="middle" font-size="17" font-weight="700" font-family="sans-serif" fill="#1b1b1f">QG</text>`;
+ if(t==='chuveiro')return`<circle r="21" fill="#e3f2fd" stroke="#1b1b1f" stroke-width="2"/><path d="M-11 -3H11L7 -11H-7ZM-8 3L-10 11M0 3V12M8 3L10 11" ${S}/>`;
+ return`<rect x="-35" y="-17" width="70" height="34" rx="6" fill="#e3f2fd" stroke="#1b1b1f" stroke-width="2"/><text y="5" text-anchor="middle" font-size="14" font-weight="700" font-family="sans-serif" fill="#1b1b1f">AR</text>`;
+}
+const half=it=>{const[w,h]=size(it.type);return(it.rot||0)%180?[h/2,w/2]:[w/2,h/2]};
+function wirePath(w){
+ const a=plan.items.find(i=>i.id===w.a),b=plan.items.find(i=>i.id===w.b);
+ return w.flip?`M${a.x} ${a.y}V${b.y}H${b.x}`:`M${a.x} ${a.y}H${b.x}V${b.y}`;
+}
+const txt=(x,y,s,extra='')=>`<text x="${x}" y="${y}" font-family="sans-serif" font-size="13" fill="#1b1b1f" stroke="#fafaf7" stroke-width="3" paint-order="stroke" ${extra}>${esc(s)}</text>`;
+function drawing(ui){
+ let o='';
+ for(const r of plan.rooms){
+  const on=ui&&sel===r.id;
+  o+=`<g data-room="${r.id}"><rect x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}" fill="none" stroke="${on?'#cf8a1c':'#4a4a50'}" stroke-width="6"/>${txt(r.x+10,r.y+20,r.name,'font-weight="700"')}</g>`;
+  if(on)o+=`<circle data-resize="${r.id}" cx="${r.x+r.w}" cy="${r.y+r.h}" r="${14/view.k}" fill="#cf8a1c"/>`;
+ }
+ for(const w of plan.wires){
+  const d=wirePath(w),on=ui&&sel===w.id;
+  o+=`<g data-wire="${w.id}">${on?`<path d="${d}" fill="none" stroke="#cf8a1c" stroke-width="11" opacity=".45"/>`:''}<path d="${d}" fill="none" stroke="${COLORS[w.c]}" stroke-width="3" stroke-linejoin="round"/>${ui?`<path d="${d}" fill="none" stroke="transparent" stroke-width="${22/view.k}"/>`:''}</g>`;
+ }
+ for(const it of plan.items){
+  const[hw,hh]=half(it),on=ui&&(sel===it.id||wireFrom===it.id),m=Math.max(0,24/view.k-Math.min(hw,hh));
+  o+=`<g data-item="${it.id}" transform="translate(${it.x} ${it.y})">`;
+  if(ui)o+=`<rect x="${-hw-m}" y="${-hh-m}" width="${2*(hw+m)}" height="${2*(hh+m)}" fill="transparent"/>`;
+  if(on)o+=`<rect x="${-hw-6}" y="${-hh-6}" width="${2*hw+12}" height="${2*hh+12}" rx="9" fill="#cf8a1c33" stroke="#cf8a1c" stroke-width="3"/>`;
+  o+=`<g transform="rotate(${it.rot||0})">${glyph(it.type)}</g>${it.label?txt(0,hh+16,it.label,'text-anchor="middle"'):''}</g>`;
+ }
+ return o;
+}
+function renderCanvas(){
+ world.setAttribute('transform',`translate(${view.x} ${view.y}) scale(${view.k})`);
+ world.innerHTML=`<rect x="-4000" y="-4000" width="8000" height="8000" fill="url(#grid)"/>`+drawing(true);
+}
+function hint(msg){$('#hint').innerHTML=msg?`<span>${esc(msg)}</span>`:''}
+const chip=(label,act,on,dot)=>`<button class="chip${on?' on':''}" data-act="${act}">${dot?`<i style="background:${dot}"></i>`:''}${esc(label)}</button>`;
+function render(){
+ renderCanvas();
+ $('#title').textContent=plan.name;
+ $('#undo').disabled=!undoStack.length;$('#redo').disabled=!redoStack.length;
+ $('#tools').innerHTML=chip('Mover','move',mode==='move'&&!placing)+chip('Fio','wire',mode==='wire')+chip('Cômodo','room',mode==='room');
+ let c='';
+ if(mode==='wire'){c=plan.circuits.map((n,i)=>chip(n,'c'+i,circuit===i,COLORS[i])).join('')+chip('✎ Renomear','renc')}
+ else if(plan.items.some(i=>i.id===sel))c=chip('Nome','name')+chip('Girar','rot')+chip('Copiar','dup')+chip('Apagar','del');
+ else if(plan.rooms.some(r=>r.id===sel))c=chip('Nome','name')+chip('Apagar','del');
+ else{const w=plan.wires.find(w=>w.id===sel);if(w)c=chip(plan.circuits[w.c],'wc',false,COLORS[w.c])+chip('Virar caminho','flip')+chip('Apagar','del')}
+ $('#context').innerHTML=c;$('#context').hidden=!c;
+ $('#cats').innerHTML=[...Object.keys(CATS),'Meus'].map(n=>chip(n,'k'+n,cat===n)).join('');
+ const list=cat==='Meus'?store.custom.map(t=>['Meu conjunto',t]):CATS[cat];
+ $('#pieces').innerHTML=list.map(([n,t])=>{const[w,h]=size(t);return`<button class="piece${placing===t?' on':''}" data-piece="${t}"><svg viewBox="${-w/2-4} ${-h/2-4} ${w+8} ${h+8}" width="${Math.min(84,(w+8)*42/(h+8))}">${glyph(t)}</svg>${cat==='Meus'?describe(t):esc(n)}</button>`}).join('')+(cat==='Meus'||cat==='Conjuntos'?'<button class="piece" data-act="custom">＋<br>Monte seu conjunto</button>':'');
+ if(placing)hint('Toque no desenho para colocar');
+ else if(mode==='wire')hint(wireFrom?'Agora toque na outra peça':'Toque na primeira peça do fio');
+ else if(mode==='room')hint('Arraste para desenhar o cômodo');
+ else hint(!plan.items.length&&!plan.rooms.length?'Escolha uma peça abaixo, ou desenhe um cômodo':'');
+}
+function describe(t){const i=[...t].filter(m=>m==='I').length,o=t.length-i;return[i&&i+' int.',o&&o+' tom.'].filter(Boolean).join(' + ')}
+
+/* toque e mouse */
+const pts=new Map();let drag=null,pinch=null;
+const local=e=>{const r=svg.getBoundingClientRect();return{x:e.clientX-r.left,y:e.clientY-r.top}};
+const toWorld=p=>({x:(p.x-view.x)/view.k,y:(p.y-view.y)/view.k});
+svg.addEventListener('pointerdown',e=>{
+ if(e.button>0)return;
+ svg.setPointerCapture(e.pointerId);const p=local(e);pts.set(e.pointerId,p);
+ if(pts.size===2){
+  if(drag&&drag.moved&&drag.before){plan=store.plans[store.cur]=JSON.parse(drag.before)}
+  drag=null;const[a,b]=[...pts.values()],mid={x:(a.x+b.x)/2,y:(a.y+b.y)/2};
+  pinch={d:Math.hypot(a.x-b.x,a.y-b.y)||1,k:view.k,w:toWorld(mid)};renderCanvas();return;
+ }
+ const t=e.target,w=toWorld(p);
+ const item=t.closest('[data-item]'),res=t.closest('[data-resize]'),wire=t.closest('[data-wire]'),room=t.closest('[data-room]');
+ drag={p,w,moved:false,view:{...view},kind:'pan',id:item?.dataset.item||wire?.dataset.wire||room?.dataset.room||null,hit:item?'item':wire?'wire':room?'room':null};
+ if(placing)return;
+ if(mode==='room'){drag.kind='newroom';drag.before=JSON.stringify(plan)}
+ else if(res){drag.kind='resize';drag.id=res.dataset.resize;drag.before=JSON.stringify(plan)}
+ else if(mode==='move'&&(item||(room&&!wire&&sel===room.dataset.room))){
+  const o=(item?plan.items:plan.rooms).find(x=>x.id===drag.id);
+  drag.kind='move';drag.o={x:o.x,y:o.y};drag.before=JSON.stringify(plan);
+ }
+});
+svg.addEventListener('pointermove',e=>{
+ if(!pts.has(e.pointerId))return;
+ const p=local(e);pts.set(e.pointerId,p);
+ if(pinch&&pts.size>=2){
+  const[a,b]=[...pts.values()];
+  view.k=Math.min(3,Math.max(.25,pinch.k*Math.hypot(a.x-b.x,a.y-b.y)/pinch.d));
+  view.x=(a.x+b.x)/2-pinch.w.x*view.k;view.y=(a.y+b.y)/2-pinch.w.y*view.k;renderCanvas();return;
+ }
+ if(!drag)return;
+ const dx=p.x-drag.p.x,dy=p.y-drag.p.y;
+ if(!drag.moved&&Math.hypot(dx,dy)<8)return;
+ drag.moved=true;const w=toWorld(p);
+ if(drag.kind==='pan'){view.x=drag.view.x+dx;view.y=drag.view.y+dy}
+ else if(drag.kind==='move'){
+  const o=[...plan.items,...plan.rooms].find(x=>x.id===drag.id);
+  o.x=snap(drag.o.x+dx/view.k);o.y=snap(drag.o.y+dy/view.k);
+ }else if(drag.kind==='resize'){
+  const r=plan.rooms.find(x=>x.id===drag.id);r.w=Math.max(60,snap(w.x-r.x));r.h=Math.max(60,snap(w.y-r.y));
+ }else{
+  if(!drag.room){drag.room={id:uid(),name:'Cômodo '+(plan.rooms.length+1),x:0,y:0,w:0,h:0};plan.rooms.push(drag.room)}
+  Object.assign(drag.room,{x:snap(Math.min(w.x,drag.w.x)),y:snap(Math.min(w.y,drag.w.y)),w:snap(Math.abs(w.x-drag.w.x)),h:snap(Math.abs(w.y-drag.w.y))});
+ }
+ renderCanvas();
+});
+function up(e){
+ if(!pts.delete(e.pointerId))return;
+ if(pinch){if(!pts.size)pinch=null;return}
+ const d=drag;drag=null;if(!d)return;
+ if(e.type==='pointercancel'){if(d.before){plan=store.plans[store.cur]=JSON.parse(d.before)}render();return}
+ if(d.moved){
+  if(d.kind==='newroom'){
+   if(d.room.w<60||d.room.h<60){plan.rooms.pop();render();return}
+   sel=d.room.id;mode='move';commit(d.before);
+  }else if(d.before){if(JSON.stringify(plan)!==d.before){if(d.kind==='move')sel=d.id;commit(d.before)}else render()}
+  return;
+ }
+ tap(d);
+}
+svg.addEventListener('pointerup',up);svg.addEventListener('pointercancel',up);
+function tap(d){
+ if(placing){
+  const it={id:uid(),type:placing,x:snap(d.w.x),y:snap(d.w.y),rot:0,label:''};
+  placing=null;sel=it.id;change(()=>plan.items.push(it));return;
+ }
+ if(mode==='wire'&&d.hit==='item'){
+  if(!wireFrom)wireFrom=d.id;
+  else if(wireFrom===d.id)wireFrom=null;
+  else{
+   const a=wireFrom;wireFrom=null;
+   const old=plan.wires.find(w=>w.c===circuit&&((w.a===a&&w.b===d.id)||(w.b===a&&w.a===d.id)));
+   if(!old){change(()=>plan.wires.push({id:uid(),a,b:d.id,c:circuit,flip:false}));return}
+  }
+  render();return;
+ }
+ sel=d.id;if(d.hit==='wire'&&mode==='wire'){mode='move';wireFrom=null}
+ render();
+}
+svg.addEventListener('wheel',e=>{
+ e.preventDefault();const p=local(e),w=toWorld(p);
+ view.k=Math.min(3,Math.max(.25,view.k*Math.exp(-e.deltaY*.0015)));
+ view.x=p.x-w.x*view.k;view.y=p.y-w.y*view.k;renderCanvas();
+},{passive:false});
+
+function bounds(){
+ const xs=[],ys=[];
+ plan.rooms.forEach(r=>{xs.push(r.x,r.x+r.w);ys.push(r.y,r.y+r.h)});
+ plan.items.forEach(i=>{const[w,h]=half(i),l=(i.label||'').length*4;xs.push(i.x-Math.max(w,l),i.x+Math.max(w,l));ys.push(i.y-h,i.y+h+(i.label?22:0))});
+ if(!xs.length)return null;
+ const x=Math.min(...xs)-30,y=Math.min(...ys)-30;
+ return{x,y,w:Math.max(...xs)+30-x,h:Math.max(...ys)+30-y};
+}
+function fit(){
+ const r=svg.getBoundingClientRect(),b=bounds();
+ if(!b)view={x:0,y:0,k:1};
+ else{const k=Math.min(1.5,Math.max(.25,Math.min(r.width/b.w,r.height/b.h)));view={k,x:(r.width-b.w*k)/2-b.x*k,y:(r.height-b.h*k)/2-b.y*k}}
+ renderCanvas();
+}
+
+/* ações */
+function ask(label,value){const v=prompt(label,value);return v===null?null:v.trim().slice(0,40)}
+document.addEventListener('click',e=>{
+ const el=e.target.closest('[data-act],[data-piece]');if(!el||el.closest('dialog'))return;
+ if(el.dataset.piece){placing=placing===el.dataset.piece?null:el.dataset.piece;mode='move';sel=wireFrom=null;render();return}
+ const a=el.dataset.act;
+ if(a==='move'||a==='wire'||a==='room'){mode=a;placing=sel=wireFrom=null}
+ else if(/^c\d$/.test(a))circuit=+a[1];
+ else if(a[0]==='k')cat=a.slice(1);
+ else if(a==='renc'){const v=ask('Nome deste circuito:',plan.circuits[circuit]);if(v)return change(()=>plan.circuits[circuit]=v)}
+ else if(a==='custom')return customDialog();
+ else if(a==='name'){
+  const o=[...plan.items,...plan.rooms].find(x=>x.id===sel),isRoom='w'in o;
+  const v=ask(isRoom?'Nome do cômodo:':'Nome ou anotação da peça:',isRoom?o.name:o.label);
+  if(v!==null&&(v||!isRoom))return change(()=>o[isRoom?'name':'label']=v);
+ }
+ else if(a==='rot')return change(()=>{const i=plan.items.find(x=>x.id===sel);i.rot=((i.rot||0)+90)%360});
+ else if(a==='dup'){const i=plan.items.find(x=>x.id===sel),n={...i,id:uid(),x:i.x+40,y:i.y+40};sel=n.id;return change(()=>plan.items.push(n))}
+ else if(a==='wc')return change(()=>{const w=plan.wires.find(x=>x.id===sel);w.c=(w.c+1)%COLORS.length});
+ else if(a==='flip')return change(()=>{const w=plan.wires.find(x=>x.id===sel);w.flip=!w.flip});
+ else if(a==='del'){const id=sel;sel=null;return change(()=>{
+  plan.items=plan.items.filter(x=>x.id!==id);plan.rooms=plan.rooms.filter(x=>x.id!==id);
+  plan.wires=plan.wires.filter(w=>w.id!==id&&w.a!==id&&w.b!==id)})}
+ render();
+});
+$('#undo').onclick=()=>restore(undoStack,redoStack);
+$('#redo').onclick=()=>restore(redoStack,undoStack);
+$('#fit').onclick=fit;
+
+/* janelas */
+function open(html){dlg.innerHTML=html+'<button class="btn" data-d="close">Fechar</button>';if(!dlg.open)dlg.showModal()}
+function menu(){open(`<h2>Plano Elétrico 1.0</h2>
+<button class="btn" data-d="plans">Meus planos</button>
+<button class="btn" data-d="rename">Renomear este plano</button>
+<button class="btn" data-d="png">Exportar imagem (PNG)</button>
+<button class="btn" data-d="backup">Salvar backup deste plano</button>
+<button class="btn" data-d="load">Abrir um backup</button>`)}
+function plansDialog(){open('<h2>Meus planos</h2>'+Object.values(store.plans).map(p=>`<div class="row"><button class="btn${p.id===store.cur?' primary':''}" data-d="open" data-id="${p.id}">${esc(p.name)}</button><button class="ib" data-d="remove" data-id="${p.id}" aria-label="Apagar plano">🗑</button></div>`).join('')+'<button class="btn" data-d="new">＋ Novo plano</button>')}
+function customDialog(){
+ const s=n=>`<select id="m${n}"><option value="">(vazio)</option><option value="I"${n===1?' selected':''}>Interruptor</option><option value="T"${n===2?' selected':''}>Tomada</option></select>`;
+ open(`<h2>Monte seu conjunto</h2>${s(1)}${s(2)}${s(3)}<button class="btn primary" data-d="mk">Salvar conjunto</button>`);
+}
+function use(id){store.cur=id;plan=store.plans[id];undoStack=[];redoStack=[];sel=wireFrom=placing=null;mode='move';save();render();fit()}
+function download(blob,name){const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)}
+const fileName=()=>plan.name.replace(/[^\p{L}\p{N} _-]/gu,'').trim()||'plano';
+function exportPng(){
+ const b=bounds();if(!b){alert('O plano ainda está vazio.');return}
+ const used=[...new Set(plan.wires.map(w=>w.c))].sort();
+ const W=Math.max(b.w,320),H=b.h+50+used.length*22;
+ const legend=used.map((c,i)=>`<path d="M${b.x+20} ${b.y+b.h+44+i*22}h30" stroke="${COLORS[c]}" stroke-width="4"/>`+txt(b.x+60,b.y+b.h+49+i*22,plan.circuits[c])).join('');
+ const s=Math.min(2,4000/Math.max(W,H));
+ const src=`<svg xmlns="http://www.w3.org/2000/svg" width="${W*s}" height="${H*s}" viewBox="${b.x} ${b.y} ${W} ${H}"><rect x="${b.x}" y="${b.y}" width="${W}" height="${H}" fill="#fafaf7"/>${drawing(false)}${txt(b.x+20,b.y+b.h+20,plan.name,'font-weight="700"')}${legend}</svg>`;
+ const img=new Image();
+ img.onload=()=>{const c=document.createElement('canvas');c.width=img.width;c.height=img.height;c.getContext('2d').drawImage(img,0,0);c.toBlob(bl=>download(bl,fileName()+'.png'),'image/png')};
+ img.onerror=()=>alert('Não consegui gerar a imagem.');
+ img.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(src);
+}
+function validPlan(p){
+ const num=v=>Number.isFinite(v),id=v=>/^[a-z0-9]+$/.test(v);
+ if(!p||typeof p.name!=='string'||![p.items,p.rooms,p.wires,p.circuits].every(Array.isArray)||p.circuits.length!==6)return false;
+ const ids=new Set(p.items.map(i=>i.id));
+ return p.items.every(i=>id(i.id)&&num(i.x)&&num(i.y)&&num(i.rot)&&(/^[TI]{1,3}$/.test(i.type)||['lamp','led','painel','fita','qd','chuveiro','ar'].includes(i.type)))
+  &&p.rooms.every(r=>id(r.id)&&[r.x,r.y,r.w,r.h].every(num))
+  &&p.wires.every(w=>id(w.id)&&ids.has(w.a)&&ids.has(w.b)&&COLORS[w.c]);
+}
+function loadBackup(){
+ const i=document.createElement('input');i.type='file';i.accept='.json,application/json';
+ i.onchange=async()=>{try{const p=JSON.parse(await i.files[0].text());if(!validPlan(p))throw 0;p.id=uid();store.plans[p.id]=p;dlg.close();use(p.id)}catch(e){alert('Esse arquivo não é um backup do Plano Elétrico.')}};
+ i.click();
+}
+$('#menuBtn').onclick=menu;
+dlg.addEventListener('click',e=>{
+ const el=e.target.closest('[data-d]');if(!el)return;
+ const a=el.dataset.d,id=el.dataset.id;
+ if(a==='close')dlg.close();
+ else if(a==='plans')plansDialog();
+ else if(a==='open'){dlg.close();use(id)}
+ else if(a==='new'){const n=ask('Nome do novo plano:','Plano '+(Object.keys(store.plans).length+1));if(n){const p=newPlan(n);store.plans[p.id]=p;dlg.close();use(p.id)}}
+ else if(a==='remove'){
+  if(!confirm(`Apagar "${store.plans[id].name}"? Não dá para desfazer.`))return;
+  delete store.plans[id];
+  if(!Object.keys(store.plans).length){const p=newPlan('Meu plano');store.plans[p.id]=p}
+  if(id===store.cur)use(Object.keys(store.plans)[0]);else save();
+  plansDialog();
+ }
+ else if(a==='rename'){const n=ask('Nome do plano:',plan.name);if(n){dlg.close();change(()=>plan.name=n)}}
+ else if(a==='png'){dlg.close();exportPng()}
+ else if(a==='backup'){dlg.close();download(new Blob([JSON.stringify(plan)],{type:'application/json'}),fileName()+'.json')}
+ else if(a==='load')loadBackup();
+ else if(a==='mk'){
+  const t=[1,2,3].map(n=>$('#m'+n).value).join('');if(!t)return;
+  if(!store.custom.includes(t))store.custom.push(t);
+  cat='Meus';placing=t;mode='move';save();dlg.close();render();
+ }
+});
+
+render();fit();
+if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+</script>
+</body>
+</html>
