@@ -1,5 +1,5 @@
 const PREFIX = 'plano-eletrico-';
-const CACHE = PREFIX + 'v2.1';   // mudar a cada versão: é o que faz o app avisar que há atualização
+const CACHE = PREFIX + 'v2.2';   // mudar a cada versão: é o que faz o app avisar que há atualização
 const ASSETS = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png'];
 
 // Baixa a versão nova e espera o usuário tocar em "Atualizar".
