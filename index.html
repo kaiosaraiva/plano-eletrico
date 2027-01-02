@@ -103,7 +103,8 @@ const LAMPS=['lamp','led','painel','fita'];
 const LOADS=['chuveiro','ar'];
 const DECOR=['tv','geladeira','fogao','micro','lavadora','pc','motor','cama','sofa'];
 const OPENINGS=['porta','janela'];
-const isBox=t=>/^[TIPX]{1,3}$/.test(t);
+const isBox=t=>/^[TUIPX]{1,3}$/.test(t);
+const isSocket=m=>m==='T'||m==='U';   // U = tomada de 20 A
 const okType=t=>isBox(t)||t==='qd'||LAMPS.includes(t)||LOADS.includes(t)||DECOR.includes(t)||OPENINGS.includes(t);
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
 
@@ -154,7 +155,7 @@ function terminals(it){
  if(isBox(t)){
   const w=t.length*48+8,out=[];
   [...t].forEach((m,i)=>{const x=-w/2+4+i*48+24;
-   if(m==='T')out.push(T(i+'F','F','F',x-15,21),T(i+'N','N','N',x,21),T(i+'T','T','T',x+15,21));
+   if(isSocket(m))out.push(T(i+'F','F','F',x-15,21),T(i+'T','T','T',x,21),T(i+'N','N','N',x+15,21));
    if(m==='I')out.push(T(i+'a','S','E',x-11,21),T(i+'b','S','R',x+11,21));
    if(m==='P')out.push(T(i+'c','S','C',x,-23),T(i+'a','S','1',x-11,21),T(i+'b','S','2',x+11,21));
    if(m==='X')out.push(T(i+'a','S','1',x-11,-23),T(i+'b','S','2',x+11,-23),T(i+'c','S','3',x-11,21),T(i+'d','S','4',x+11,21));
@@ -162,8 +163,8 @@ function terminals(it){
   return out;
  }
  if(LAMPS.includes(t)){const x={lamp:20,led:18,painel:30,fita:50}[t];return[T('N','N','N',-x,0),T('R','S','R',x,0)]}
- if(LOADS.includes(t)){const y=t==='ar'?20:24;return[T('F','F','F',-18,y),T('N','N','N',0,y),T('T','T','T',18,y)]}
- if(t==='qd')return[T('F','F','F',-22,28),T('N','N','N',0,28),T('T','T','T',22,28)];
+ if(LOADS.includes(t)){const y=t==='ar'?20:24;return[T('F','F','F',-18,y),T('T','T','T',0,y),T('N','N','N',18,y)]}
+ if(t==='qd')return[T('F','F','F',-22,28),T('T','T','T',0,28),T('N','N','N',22,28)];
  return[];
 }
 function termPos(it,t){
@@ -206,7 +207,7 @@ function simulate(plan,states){
   const n=k=>find(it.id+':'+k);
   if(LAMPS.includes(it.type)){const a=n('N'),b=n('R');lit[it.id]=(live.has(a)&&b===N)||(live.has(b)&&a===N)}
   if(LOADS.includes(it.type))powered[it.id]=(live.has(n('F'))&&n('N')===N)||(live.has(n('N'))&&n('F')===N);
-  if(isBox(it.type))[...it.type].forEach((m,i)=>{if(m==='T'){const f=n(i+'F'),u=n(i+'N');powered[it.id+':'+i]=(live.has(f)&&u===N)||(live.has(u)&&f===N)}});
+  if(isBox(it.type))[...it.type].forEach((m,i)=>{if(isSocket(m)){const f=n(i+'F'),u=n(i+'N');powered[it.id+':'+i]=(live.has(f)&&u===N)||(live.has(u)&&f===N)}});
  }
  return{find,live,tripped,mixed,lit,powered,N,T};
 }
@@ -240,7 +241,7 @@ function derive(plan){
 
  for(const id of order){
   const it=byId.get(id),c=circ.get(id);
-  if(isBox(it.type))[...it.type].forEach((m,i)=>{if(m==='T')for(const k of['F','N','T'])feed(k,socketCircuit(c),id,i+k)});
+  if(isBox(it.type))[...it.type].forEach((m,i)=>{if(isSocket(m))for(const k of['F','N','T'])feed(k,socketCircuit(c),id,i+k)});
   if(LOADS.includes(it.type)){const own=loadCircuit(c,it.type);for(const k of['F','N','T'])feed(k,own,id,k)}
   if(LAMPS.includes(it.type))feed('N',c,id,'N');
  }
@@ -342,7 +343,7 @@ function check(plan,detailed,labelOf,roomOf){
  }
  const on=Object.fromEntries(plan.circuits.map(c=>[c.name,c.on]));
  const full={...plan,qg:{...plan.qg,geral:true},circuits:plan.circuits.map(c=>({...c,on:true}))};
- const sw=[];items.forEach(it=>isBox(it.type)&&[...it.type].forEach((m,i)=>{if(m!=='T')sw.push([it.id,i])}));
+ const sw=[];items.forEach(it=>isBox(it.type)&&[...it.type].forEach((m,i)=>{if(!isSocket(m))sw.push([it.id,i])}));
  const combos=sw.length<=12?1<<sw.length:4096, lampOn={},lampOff={},shorts=new Set(),mixes=new Set();
  let rnd=1;
  for(let n=0;n<combos;n++){
@@ -368,20 +369,20 @@ function check(plan,detailed,labelOf,roomOf){
    else if(!(s.live.has(s.find(f))&&s.find(u)===s.N))out.push(what+' está sem energia (confira fase e neutro).');
    if(s.find(t)!==s.T)out.push(what+' está sem terra.');
   };
-  if(isBox(it.type))[...it.type].forEach((m,i)=>{if(m==='T'&&linked.has(it.id))socket(it.id+':'+i+'F',it.id+':'+i+'N',it.id+':'+i+'T',name(it)+(it.type.length>1?', módulo '+(i+1):''))});
+  if(isBox(it.type))[...it.type].forEach((m,i)=>{if(isSocket(m)&&linked.has(it.id))socket(it.id+':'+i+'F',it.id+':'+i+'N',it.id+':'+i+'T',name(it)+(it.type.length>1?', módulo '+(i+1):''))});
   if(LOADS.includes(it.type)&&linked.has(it.id))socket(it.id+':F',it.id+':N',it.id+':T',name(it));
  }
  const s=simulate(full,{});
  items.filter(i=>LOADS.includes(i.type)).forEach(l=>{
   const c=s.live.get(s.find(l.id+':F'));if(c===undefined)return;
-  const others=items.filter(i=>i.id!==l.id&&((LOADS.includes(i.type)&&s.find(i.id+':F')===s.find('F'+c))||(isBox(i.type)&&[...i.type].some((m,k)=>m==='T'&&s.find(i.id+':'+k+'F')===s.find('F'+c)))));
+  const others=items.filter(i=>i.id!==l.id&&((LOADS.includes(i.type)&&s.find(i.id+':F')===s.find('F'+c))||(isBox(i.type)&&[...i.type].some((m,k)=>isSocket(m)&&s.find(i.id+':'+k+'F')===s.find('F'+c)))));
   if(others.length)out.push(name(l)+' divide o circuito "'+plan.circuits[c].name+'". Precisa de circuito próprio.');
  });
  const used=new Map();
  plan.dwires.forEach(w=>{const k=wireKind(plan,w,direct),c=plan.circuits[w.c],g=w.g||c.g;
   if(k!=='N'&&k!=='T'&&AMP[g]<c.a)used.set(w.c+':'+g,'Circuito "'+c.name+'": disjuntor de '+c.a+' A é grande demais para fio de '+fmt(g)+' mm².');
   const ends=[w.a,w.b].map(e=>items.find(i=>i.id===e.i));
-  if(g<2.5&&ends.some(i=>LOADS.includes(i.type))||g<2.5&&[w.a,w.b].some((e,j)=>isBox(ends[j].type)&&ends[j].type[+e.t[0]]==='T'))used.set('g'+w.c,'Circuito "'+c.name+'": tomada ou equipamento pede fio de 2,5 mm² ou mais.');
+  if(g<2.5&&ends.some(i=>LOADS.includes(i.type))||g<2.5&&[w.a,w.b].some((e,j)=>isBox(ends[j].type)&&isSocket(ends[j].type[+e.t[0]])))used.set('g'+w.c,'Circuito "'+c.name+'": tomada ou equipamento pede fio de 2,5 mm² ou mais.');
  });
  return[...new Set([...out,...used.values()])];
 }
@@ -402,7 +403,7 @@ function plantSvg(C){
 const PLANT_ROOMS=[['Área',170,80],['Cozinha',215,255],['Sala',185,450],['Garagem',160,665],['Suíte',560,185],['Banho suíte',520,290],['Quarto 2',490,380],['Banho social',548,505],['Quarto 3',505,665]];
 const PLANT_AREAS=[['Área de serviço',40,40,330,150],['Cozinha',40,150,330,330],['Sala',40,330,330,560],['Garagem',40,560,330,760],['Corredor',330,40,400,760],['Suíte',400,40,640,220],['Banho suíte',400,220,640,300],['Quarto 2',400,300,640,470],['Banho social',400,470,640,550],['Quarto 3',400,550,640,760]];
 /* ===== tela ===== */
-const VERSION='2.2';
+const VERSION='2.3';
 const KEY='plano-eletrico:v2', OLD='plano-eletrico:v1';
 const $=s=>document.querySelector(s);
 const svg=$('#svg'),world=$('#world'),dlg=$('#dlg');
@@ -435,11 +436,11 @@ const wires=()=>plan[wiresKey()];
 const byId=id=>plan.items.find(i=>i.id===id);
 
 const NAMES={lamp:'Lâmpada',led:'LED',painel:'Painel de LED',fita:'Fita de LED',qd:'Quadro geral',chuveiro:'Chuveiro',ar:'Ar-condicionado',tv:'TV',geladeira:'Geladeira',fogao:'Fogão',micro:'Micro-ondas',lavadora:'Lavadora',pc:'Computador',motor:'Motor do portão',cama:'Cama',sofa:'Sofá',porta:'Porta',janela:'Janela'};
-const MOD={T:'tomada',I:'interruptor',P:'paralelo',X:'intermediário'};
+const MOD={T:'tomada',U:'tomada 20 A',I:'interruptor',P:'paralelo',X:'intermediário'};
 function labelOf(t){
  if(!isBox(t))return NAMES[t];
  const n={};[...t].forEach(m=>n[m]=(n[m]||0)+1);
- const s=Object.entries(n).map(([m,q])=>q>1?q+' '+(m==='T'?'tomadas':m==='I'?'interruptores':m==='P'?'paralelos':'intermediários'):MOD[m]).join(' + ');
+ const s=Object.entries(n).map(([m,q])=>q>1?q+' '+(m==='T'?'tomadas':m==='U'?'tomadas 20 A':m==='I'?'interruptores':m==='P'?'paralelos':'intermediários'):MOD[m]).join(' + ');
  return s[0].toUpperCase()+s.slice(1);
 }
 const itemName=i=>i.label||labelOf(i.type);
@@ -449,7 +450,7 @@ function roomOf(it){
 }
 
 const CATS={
- 'Tomadas':['T','TT','TTT'],
+ 'Tomadas':['T','TT','TTT','U','UU','UUU'],
  'Interruptores':['I','II','III','P','PP','X'],
  'Conjuntos':['IT','IIT','ITT','PT'],
  'Luz':LAMPS,
@@ -473,7 +474,7 @@ function glyph(t,C,st){
  if(isBox(t)){
   let g=box(w,h);
   [...t].forEach((m,i)=>{const x=-w/2+4+i*48+24,on=st&&st.on&&st.on[i];
-   if(m==='T')g+=`<circle cx="${x}" cy="-7" r="15" ${S}/><g fill="${st&&st.power&&st.power[i]?'#2e9e3f':C.ink}"><circle cx="${x-7}" cy="-8" r="2.6"/><circle cx="${x}" cy="-3" r="2.6"/><circle cx="${x+7}" cy="-8" r="2.6"/></g>`;
+   if(isSocket(m))g+=(m==='U'?`<text x="${x}" y="-23" text-anchor="middle" font-size="9" font-weight="700" font-family="sans-serif" fill="${C.ink}">20A</text>`:'')+`<circle cx="${x}" cy="-7" r="15" ${S}/><g fill="${st&&st.power&&st.power[i]?'#2e9e3f':C.ink}"><circle cx="${x-7}" cy="-8" r="2.6"/><circle cx="${x}" cy="-3" r="2.6"/><circle cx="${x+7}" cy="-8" r="2.6"/></g>`;
    else g+=`<rect x="${x-11}" y="-18" width="22" height="30" rx="4" fill="${on?'#ffd54f':'none'}" stroke="${C.ink}" stroke-width="2"/><text x="${x}" y="2" text-anchor="middle" font-size="12" font-family="sans-serif" fill="${on?'#1b1b1f':C.ink}">${m==='P'?'∥':m==='X'?'✕':on?'|':'○'}</text>`;
   });
   return g;
@@ -505,7 +506,7 @@ function route(w,det,kind){
  if(det&&w.a.i===w.b.i){const y=Math.max(a.y,b.y)+34;return[a,{x:a.x,y},{x:b.x,y},b]}
  if(!det)return wirePoints(w,a,b);
  /* Detalhado: cada tipo de fio corre numa "faixa" própria, para um não esconder o outro. */
- const off={F:-9,N:0,T:9,R:18}[kind],d=20+off,way=w.way;
+ const off={F:-9,T:0,N:9,R:18}[kind],d=20+off,way=w.way;
  if(!way)return[a,{x:a.x,y:a.y+d},{x:b.x,y:a.y+d},b];
  if(way.axis==='y')return[a,{x:a.x,y:way.v+off},{x:b.x,y:way.v+off},b];
  return[a,{x:a.x,y:a.y+d},{x:way.v+off,y:a.y+d},{x:way.v+off,y:b.y+d},{x:b.x,y:b.y+d},b];
@@ -714,7 +715,7 @@ function tap(d){
   if(it&&isBox(it.type)){
    const r=(it.rot||0)*Math.PI/180,lx=(d.w.x-it.x)*Math.cos(r)+(d.w.y-it.y)*Math.sin(r);
    const i=Math.max(0,Math.min(it.type.length-1,Math.floor((lx+it.type.length*24)/48)));
-   if(it.type[i]!=='T')return change(()=>{for(let k=0;k<=i;k++)it.on[k]=!!it.on[k];it.on[i]=!it.on[i]});
+   if(!isSocket(it.type[i]))return change(()=>{for(let k=0;k<=i;k++)it.on[k]=!!it.on[k];it.on[i]=!it.on[i]});
   }
   return;
  }
@@ -845,7 +846,7 @@ function checkDialog(){
 function materials(){
  const count=new Map(),add=(n,q=1)=>count.set(n,(count.get(n)||0)+q);
  for(const i of plan.items){
-  if(isBox(i.type)){add('Caixa 4x2 com espelho');[...i.type].forEach(m=>add('Módulo de '+(m==='P'?'interruptor paralelo':MOD[m]==='interruptor'?'interruptor simples':m==='X'?'interruptor intermediário':'tomada')))}
+  if(isBox(i.type)){add('Caixa 4x2 com espelho');[...i.type].forEach(m=>add('Módulo de '+(m==='P'?'interruptor paralelo':MOD[m]==='interruptor'?'interruptor simples':m==='X'?'interruptor intermediário':MOD[m])))}
   else if(LAMPS.includes(i.type)||LOADS.includes(i.type))add(NAMES[i.type]);
  }
  const q=plan.qg;if(plan.items.some(i=>i.type==='qd')){add('Quadro de distribuição');if(q.geral)add('Disjuntor geral '+q.geralA+' A');
@@ -875,7 +876,7 @@ function settings(){
 }
 function help(){open(`<h2>Como usar</h2><ul><li>Toque numa peça embaixo e depois no desenho.</li><li><b>Segure</b> uma peça, fio ou cômodo para apagar.</li><li>Arraste com um dedo no vazio para andar; dois dedos para o zoom.</li><li><b>Fio:</b> toque no começo e no fim.</li><li>Para passar o fio pela parede, toque nele, depois arraste.</li><li>Os fios do <b>Simples</b> aparecem completos no <b>Detalhado</b>. Se você mexer no detalhado, ele passa a ser seu.</li><li>No detalhado: E é a entrada do interruptor e R o retorno. No paralelo, C é o comum e 1 e 2 são os retornos.</li><li><b>Testar:</b> toque nas teclas para acender.</li></ul>`)}
 function customDialog(){
- const s=(n,v)=>`<select id="m${n}">${opts(['','T','I','P','X'],v,m=>m?MOD[m]:'(vazio)')}</select>`;
+ const s=(n,v)=>`<select id="m${n}">${opts(['','T','U','I','P','X'],v,m=>m?MOD[m]:'(vazio)')}</select>`;
  open(`<h2>Monte seu conjunto</h2>${s(1,'I')}${s(2,'T')}${s(3,'')}<button class="btn primary" data-d="mk">Salvar conjunto</button>`,
   {mk:()=>{const t=[1,2,3].map(n=>$('#m'+n).value).join('');if(!t)return;if(!store.custom.includes(t))store.custom.push(t);cat='Meus';placing=t;mode='move';save();close();render()}});
 }
