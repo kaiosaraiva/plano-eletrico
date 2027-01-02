@@ -97,22 +97,41 @@ const GAUGES=[1.5,2.5,4,6,10,16];
 const AMP={1.5:17.5,2.5:24,4:32,6:41,10:57,16:76};   // A, cobre/PVC, método B1, 2 condutores
 const BREAKERS=[10,16,20,25,32,40,50,63];
 const CCOL=['#c62828','#1565c0','#2e7d32','#ef6c00','#6a1b9a','#00838f','#ad1457','#5d4037','#455a64','#827717','#283593','#00695c'];
-const KCOL={F:'#d32f2f',N:'#29a3e0',T:'#2e9e3f',R:'#e0a800'};
+const KCOL={F:'#d32f2f',N:'#29a3e0',T:'#2e9e3f',R:'#e0a800',F2:'#8e5bd0',F3:'#8d6e63'};
 const KNAME={F:'fase',N:'neutro',T:'terra',R:'retorno'};
 const LAMPS=['lamp','led','painel','fita'];
 const LOADS=['chuveiro','ar'];
+const LOADS3=['motor3','bomba3','carga3'];
+const CONTROL=['contator','rele','bliga','bdesl','rff'];
+const PHK=['F','F2','F3'];                 // bornes de fase do quadro: R, S, T
+const PHN=['R','S','T'];
+const NETS={'220':{vn:220,vll:0,tri:false},'127':{vn:127,vll:0,tri:false},'380':{vn:220,vll:380,tri:true},'220t':{vn:127,vll:220,tri:true}};
+const netOf=p=>NETS[p.net]||NETS['220'];
+const WATTS={lamp:9,led:5,painel:24,fita:30,chuveiro:5500,ar:1100,motor3:1500,bomba3:750,carga3:6000};
+const wattsOf=it=>it.w>0?it.w:WATTS[it.type]||0;
+const PLUGS=[['Nada',0],['Carregador',20],['TV',120],['Geladeira',150],['Ferro de passar',1200],['Micro-ondas',1300],['Secador',1800]];
+const INK=['auto','#e53935','#1e88e5','#43a047','#fdd835'];
+/* Fases que o disjuntor de um circuito ocupa. */
+const polesOf=(plan,i)=>netOf(plan).tri?(plan.circuits[i]||{}).p||1:1;
+function phasesOf(plan,i){
+ if(!netOf(plan).tri)return[0];
+ const c=plan.circuits[i]||{},a=Number.isInteger(c.ph)?c.ph:i%3,p=polesOf(plan,i);
+ return p===3?[0,1,2]:p===2?[a,(a+1)%3]:[a];
+}
+/* O quadro sabe se é trifásico (muda os bornes). */
+function retag(plan){const tri=netOf(plan).tri;for(const i of plan.items)if(i.type==='qd'){if(tri)i.tri=true;else delete i.tri}return plan}
 const DECOR=['tv','geladeira','fogao','micro','lavadora','pc','motor','cama','sofa'];
 const OPENINGS=['porta','janela'];
 const isBox=t=>/^[TUIPX]{1,3}$/.test(t);
 const isSocket=m=>m==='T'||m==='U';   // U = tomada de 20 A
-const okType=t=>isBox(t)||t==='qd'||LAMPS.includes(t)||LOADS.includes(t)||DECOR.includes(t)||OPENINGS.includes(t);
+const okType=t=>isBox(t)||t==='qd'||LOADS3.includes(t)||CONTROL.includes(t)||LAMPS.includes(t)||LOADS.includes(t)||DECOR.includes(t)||OPENINGS.includes(t);
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
 
 const ROOMS={quarto:['Quarto',3,3],suite:['Suíte',3.5,3.5],sala:['Sala',4,3.5],cozinha:['Cozinha',3,3],banheiro:['Banheiro',1.5,2.4],corredor:['Corredor',1.2,4],area:['Área de serviço',2,2],garagem:['Garagem',3,5]};
 
 const defaultCircuits=()=>[['Iluminação',10,1.5],['Tomadas',20,2.5],['Tomadas cozinha',20,2.5],['Chuveiro suíte',32,6],['Chuveiro social',32,6],['Ar-condicionado',16,2.5]].map(([name,a,g])=>({name,a,g,on:true}));
 const defaultQg=()=>({geral:true,geralA:63,idr:false,dps:false,prot:false,contator:false,timer:false,neutro:true,terra:true,pente:true});
-const newPlan=(name,base)=>({id:uid(),name,base:base||'',items:[],rooms:[],wires:[],dwires:[],manual:false,circuits:defaultCircuits(),qg:defaultQg()});
+const newPlan=(name,base)=>({id:uid(),name,base:base||'',items:[],rooms:[],wires:[],dwires:[],manual:false,circuits:defaultCircuits(),qg:defaultQg(),net:'220',ink:[]});
 
 /* Aceita planos salvos na 1.0 e backups; devolve uma cópia limpa ou null. */
 function normalize(p){
@@ -120,7 +139,11 @@ function normalize(p){
  if(!p||typeof p.name!=='string'||![p.items,p.rooms,p.wires,p.circuits].every(Array.isArray))return null;
  const o=newPlan(str(p.name,'Plano'),['casa3','livre'].includes(p.base)?p.base:'');
  if(id(p.id))o.id=p.id;
- o.items=p.items.filter(i=>i&&id(i.id)&&okType(i.type)).map(i=>({id:i.id,type:i.type,x:num(i.x),y:num(i.y),rot:num(i.rot),label:str(i.label,''),on:Array.isArray(i.on)?i.on.slice(0,3).map(Boolean):[]}));
+ if(NETS[p.net])o.net=p.net;
+ o.items=p.items.filter(i=>i&&id(i.id)&&okType(i.type)).map(i=>({id:i.id,type:i.type,x:num(i.x),y:num(i.y),rot:num(i.rot),label:str(i.label,''),on:Array.isArray(i.on)?i.on.slice(0,3).map(Boolean):[],
+  ...(Number.isFinite(i.w)&&i.w>0&&i.w<=50000?{w:i.w}:{}),...(Array.isArray(i.plug)?{plug:i.plug.slice(0,3).map(v=>Number.isFinite(v)&&v>0&&v<=10000?v:0)}:{})}));
+ retag(o);
+ o.ink=(Array.isArray(p.ink)?p.ink:[]).filter(k=>k&&id(k.id)&&INK.includes(k.c)&&Array.isArray(k.p)&&k.p.length>=2&&k.p.length%2===0&&k.p.every(Number.isFinite)).slice(0,600).map(k=>({id:k.id,c:k.c,w:Number.isFinite(k.w)?Math.min(100,Math.max(1,k.w)):3,p:k.p.slice(0,4000)}));
  const ids=new Set(o.items.map(i=>i.id));
  o.rooms=p.rooms.filter(r=>r&&id(r.id)).map(r=>({id:r.id,type:ROOMS[r.type]?r.type:'quarto',name:str(r.name,'Cômodo'),x:num(r.x),y:num(r.y),w:num(r.w,360),h:num(r.h,360)}));
  if(p.circuits.length){
@@ -128,7 +151,8 @@ function normalize(p){
   o.circuits=p.circuits.slice(0,CCOL.length).map((c,i)=>{
    const d=def[i]||{name:'Circuito '+(i+1),a:20,g:2.5};
    if(typeof c==='string')return{name:str(c,d.name),a:d.a,g:d.g,on:true};
-   return{name:str(c&&c.name,d.name),a:BREAKERS.includes(c&&c.a)?c.a:d.a,g:GAUGES.includes(c&&c.g)?c.g:d.g,on:!(c&&c.on===false)};
+   return{name:str(c&&c.name,d.name),a:BREAKERS.includes(c&&c.a)?c.a:d.a,g:GAUGES.includes(c&&c.g)?c.g:d.g,on:!(c&&c.on===false),
+    ...([2,3].includes(c&&c.p)?{p:c.p}:{}),...([0,1,2].includes(c&&c.ph)?{ph:c.ph}:{})};
   });
  }
  const ci=v=>Number.isInteger(v)&&v>=0&&v<o.circuits.length?v:0;
@@ -164,7 +188,15 @@ function terminals(it){
  }
  if(LAMPS.includes(t)){const x={lamp:20,led:18,painel:30,fita:50}[t];return[T('N','N','N',-x,0),T('R','S','R',x,0)]}
  if(LOADS.includes(t)){const y=t==='ar'?20:24;return[T('F','F','F',-18,y),T('T','T','T',0,y),T('N','N','N',18,y)]}
- if(t==='qd')return[T('F','F','F',-22,28),T('T','T','T',0,28),T('N','N','N',22,28)];
+ if(t==='qd')return it.tri?[T('F','F','R',-44,28),T('F2','F2','S',-22,28),T('F3','F3','T',0,28),T('T','T','PE',22,28),T('N','N','N',44,28)]
+  :[T('F','F','F',-22,28),T('T','T','T',0,28),T('N','N','N',22,28)];
+ const S=(k,x,y)=>T(k,'S',k,x,y);
+ if(t==='contator')return[S('L1',-30,-42),S('L2',0,-42),S('L3',30,-42),S('T1',-30,42),S('T2',0,42),S('T3',30,42),S('A1',-44,-14),S('A2',-44,14),S('13',44,-14),S('14',44,14)];
+ if(t==='rele')return[S('1',-30,-30),S('3',0,-30),S('5',30,-30),S('2',-30,30),S('4',0,30),S('6',30,30),S('95',46,-12),S('96',46,12)];
+ if(t==='bliga')return[S('3',0,-24),S('4',0,24)];
+ if(t==='bdesl')return[S('1',0,-24),S('2',0,24)];
+ if(t==='rff')return[S('L1',-30,-28),S('L2',0,-28),S('L3',30,-28),S('15',-18,28),S('18',18,28)];
+ if(LOADS3.includes(t)){const y=t==='carga3'?26:34;return[T('U','F','U',-24,-y),T('V','F','V',0,-y),T('W','F','W',24,-y),T('T','T','T',34,y)]}
  return[];
 }
 function termPos(it,t){
@@ -175,15 +207,25 @@ function termPos(it,t){
 /* Nó elétrico de uma ponta de fio. A fase do quadro é separada por disjuntor. */
 function nodeOf(plan,end,c){
  const it=plan.items.find(i=>i.id===end.i);
- if(it.type==='qd')return end.t==='F'?'F'+c:end.t;
+ if(it.type==='qd'){const ph=PHK.indexOf(end.t);return ph<0?end.t:'F'+c+'_'+ph}
  return end.i+':'+end.t;
 }
-function nets(plan,states,closed){
+/* closed: false = tudo aberto; true = posição atual; 'power' = só o caminho de força (para colorir os fios). */
+function nets(plan,states,closed,mem){
  const parent={},find=n=>{while(parent[n]!==undefined&&parent[n]!==n)n=parent[n];return n},join=(a,b)=>{a=find(a);b=find(b);if(a!==b){parent[a]=b;parent[b]=b}};
  for(const w of plan.dwires)join(nodeOf(plan,w.a,w.c),nodeOf(plan,w.b,w.c));
  if(closed)for(const it of plan.items){
+  const id=it.id,pair=(a,b)=>join(id+':'+a,id+':'+b),on0=!!(states[id]||[])[0];
+  if(it.type==='contator'&&(closed==='power'||mem&&mem.eng[id])){pair('L1','T1');pair('L2','T2');pair('L3','T3')}
+  if(it.type==='rele'){pair('1','2');pair('3','4');pair('5','6')}
+  if(closed==='power')continue;
+  if(it.type==='contator'&&mem&&mem.eng[id])pair('13','14');
+  if(it.type==='rele'&&!on0)pair('95','96');
+  if(it.type==='bliga'&&on0)pair('3','4');
+  if(it.type==='bdesl'&&!on0)pair('1','2');
+  if(it.type==='rff'&&mem&&mem.rff[id])pair('15','18');
   if(!isBox(it.type))continue;
-  [...it.type].forEach((m,i)=>{const on=!!(states[it.id]||[])[i],n=k=>it.id+':'+i+k;
+  [...it.type].forEach((m,i)=>{const on=!!(states[id]||[])[i],n=k=>id+':'+i+k;
    if(m==='I'&&on)join(n('a'),n('b'));
    if(m==='P')join(n('c'),n(on?'b':'a'));
    if(m==='X'){join(n('a'),n(on?'d':'c'));join(n('b'),n(on?'c':'d'))}
@@ -193,27 +235,150 @@ function nets(plan,states,closed){
 }
 const statesOf=plan=>Object.fromEntries(plan.items.map(i=>[i.id,i.on||[]]));
 
-function simulate(plan,states){
- const find=nets(plan,states||statesOf(plan),true);
- const N=find('N'),T=find('T'),tripped=[],mixed=[],live=new Map();
+/* Potenciais como vetores, para dar 380 V entre fases e somar as correntes. */
+const phasor=(v,p)=>[v*Math.cos(-2*Math.PI*p/3),v*Math.sin(-2*Math.PI*p/3)];
+const volt=(a,b)=>a&&b?Math.hypot(a[0]-b[0],a[1]-b[1]):0;
+
+/* Um passo: quem está energizado com os contatos como estão em mem. */
+function solve(plan,states,mem,drop){
+ const find=nets(plan,states,true,mem),N=find('N'),T=find('T'),cfg=netOf(plan);
+ const first=new Map(),bad=new Set(),mixed=[];
  plan.circuits.forEach((c,i)=>{
   if(!plan.qg.geral||!c.on)return;
-  const f=find('F'+i);
-  if(f===N||f===T){tripped.push(i);return}
-  if(live.has(f))mixed.push([live.get(f),i]);else live.set(f,i);
+  for(let p=0;p<(cfg.tri?3:1);p++){
+   if(drop[p])continue;
+   const f=find('F'+i+'_'+p),o=first.get(f);
+   if(f===N||f===T)bad.add(i);
+   else if(!o)first.set(f,{c:i,p});
+   else if(o.p!==p){bad.add(i);bad.add(o.c)}
+   else if(o.c!==i)mixed.push([o.c,i]);
+  }
  });
- const lit={},powered={};
- for(const it of plan.items){
-  const n=k=>find(it.id+':'+k);
-  if(LAMPS.includes(it.type)){const a=n('N'),b=n('R');lit[it.id]=(live.has(a)&&b===N)||(live.has(b)&&a===N)}
-  if(LOADS.includes(it.type))powered[it.id]=(live.has(n('F'))&&n('N')===N)||(live.has(n('N'))&&n('F')===N);
-  if(isBox(it.type))[...it.type].forEach((m,i)=>{if(isSocket(m)){const f=n(i+'F'),u=n(i+'N');powered[it.id+':'+i]=(live.has(f)&&u===N)||(live.has(u)&&f===N)}});
+ const live=new Map([...first].filter(([,v])=>!bad.has(v.c)));
+ const pot=n=>n===N||n===T?[0,0]:live.has(n)?phasor(cfg.vn,live.get(n).p):null;
+ /* Para alimentar um aparelho o terra não serve de retorno. */
+ const use=n=>n===T&&T!==N?null:pot(n);
+ return{find,N,T,live,pot,use,tripped:[...bad].sort((a,b)=>a-b),mixed};
+}
+
+/* Simulação completa: repete até contator e relé de fase pararem de mudar. */
+function simulate(plan,states,opt){
+ retag(plan);
+ states=states||statesOf(plan);opt=opt||{};
+ const drop=opt.drop||[],cfg=netOf(plan);
+ const cont=plan.items.filter(i=>i.type==='contator'),rffs=plan.items.filter(i=>i.type==='rff');
+ const mem={eng:{},rff:{}};
+ cont.forEach(i=>mem.eng[i.id]=opt.force||!!(states[i.id]||[])[0]);
+ let s,chatter=true;
+ for(let n=0;n<16;n++){
+  s=solve(plan,states,mem,drop);
+  let changed=false;
+  for(const r of rffs){
+   const ph=['L1','L2','L3'].map(k=>s.live.get(s.find(r.id+':'+k))),ok=ph.every(Boolean)&&new Set(ph.map(x=>x.p)).size===3;
+   if(ok!==!!mem.rff[r.id]){mem.rff[r.id]=ok;changed=true}
+  }
+  if(changed)continue;
+  if(!opt.force)for(const c of cont){
+   const on=volt(s.use(s.find(c.id+':A1')),s.use(s.find(c.id+':A2')))>1;
+   if(on!==mem.eng[c.id]){mem.eng[c.id]=on;changed=true}
+  }
+  if(!changed){chatter=false;break}
  }
- return{find,live,tripped,mixed,lit,powered,N,T};
+ const{find,N,T,live,pot,use}=s;
+ const across=(a,b)=>volt(use(find(a)),use(find(b)));
+ const lit={},powered={},volts={},motors={};
+ for(const it of plan.items){
+  const id=it.id;
+  if(LAMPS.includes(it.type)){volts[id]=across(id+':N',id+':R');lit[id]=volts[id]>1}
+  if(LOADS.includes(it.type)){volts[id]=across(id+':F',id+':N');powered[id]=volts[id]>1}
+  if(isBox(it.type))[...it.type].forEach((m,i)=>{if(isSocket(m)){volts[id+':'+i]=across(id+':'+i+'F',id+':'+i+'N');powered[id+':'+i]=volts[id+':'+i]>1}});
+  if(LOADS3.includes(it.type)){
+   const ph=['U','V','W'].map(k=>{const l=live.get(find(id+':'+k));return l?l.p:null});
+   const set=new Set(ph.filter(p=>p!==null)),ok=ph.every(p=>p!==null)&&set.size===3;
+   motors[id]={ph,ok,missing:!ok&&set.size>0,reverse:ok&&(ph[1]-ph[0]+3)%3!==1};
+   powered[id]=ok;
+  }
+ }
+ return{find,N,T,live,pot,use,tripped:s.tripped,mixed:s.mixed,lit,powered,volts,motors,engaged:mem.eng,rff:mem.rff,mem,chatter,drop};
+}
+
+/* ===== medições ===== */
+const round=(plan,v)=>{const c=netOf(plan);return c.tri&&Math.abs(v-c.vll)<4?c.vll:Math.abs(v-c.vn)<2?c.vn:Math.round(v)};
+/* Potencial de uma bolinha. No quadro é o barramento, antes dos disjuntores. */
+function potAt(plan,s,end){
+ const it=plan.items.find(i=>i.id===end.i);
+ if(it.type==='qd'){const p=PHK.indexOf(end.t);if(p<0)return[0,0];return plan.qg.geral&&!s.drop[p]?phasor(netOf(plan).vn,p):null}
+ return s.pot(s.find(end.i+':'+end.t));
+}
+function voltage(plan,s,a,b){
+ const x=potAt(plan,s,a),y=potAt(plan,s,b);
+ return{v:round(plan,volt(x,y)),open:!x||!y};
+}
+/* Continuidade só com tudo desligado, como no multímetro de verdade. */
+function continuity(plan,states,a,b){
+ const s=simulate(plan,states,{drop:[true,true,true]});
+ const names=e=>{const it=plan.items.find(i=>i.id===e.i),p=PHK.indexOf(e.t);
+  if(it.type!=='qd')return[e.i+':'+e.t];
+  return p<0?[e.t]:plan.circuits.map((c,i)=>c.on?'F'+i+'_'+p:null).filter(Boolean)};
+ const B=new Set(names(b).map(s.find));
+ return names(a).some(n=>B.has(s.find(n)));
+}
+/* Quem está consumindo agora. */
+function consumers(plan,s){
+ const out=[],cfg=netOf(plan);
+ const one=(key,id,a,b,W)=>{if(W>0&&volt(s.use(s.find(a)),s.use(s.find(b)))>1)out.push({key,id,ends:[a,b],W})};
+ for(const it of plan.items){
+  const id=it.id;
+  if(LAMPS.includes(it.type))one(id,id,id+':N',id+':R',wattsOf(it));
+  if(LOADS.includes(it.type))one(id,id,id+':F',id+':N',wattsOf(it));
+  if(isBox(it.type))[...it.type].forEach((m,i)=>{if(isSocket(m))one(id+':'+i,id,id+':'+i+'F',id+':'+i+'N',(it.plug||[])[i]||0)});
+  if(LOADS3.includes(it.type)&&s.motors[id]&&s.motors[id].ok)
+   out.push({key:id,id,three:true,ends:['U','V','W'].map(k=>id+':'+k),W:wattsOf(it),A:wattsOf(it)/(Math.sqrt(3)*cfg.vll*(it.type==='carga3'?1:.7))});
+ }
+ return out;
+}
+const unit=(x,y,A)=>{const d=Math.hypot(x,y);return d?[x/d*A,y/d*A]:[0,0]};
+/* Corrente de cada circuito, de cada fase do quadro e do neutro. */
+function currents(plan,s){
+ const circ=plan.circuits.map(()=>[[0,0],[0,0],[0,0]]),add=(t,v)=>{t[0]+=v[0];t[1]+=v[1]};
+ for(const k of consumers(plan,s)){
+  k.ends.forEach((n,j)=>{
+   const net=s.find(n),l=s.live.get(net);if(!l)return;
+   const me=s.pot(net);
+   if(k.three)add(circ[l.c][l.p],unit(me[0],me[1],k.A));
+   else{const o=s.pot(s.find(k.ends[1-j]));add(circ[l.c][l.p],unit(me[0]-o[0],me[1]-o[1],k.W/volt(me,o)))}
+  });
+ }
+ const sum=[[0,0],[0,0],[0,0]];circ.forEach(c=>c.forEach((v,p)=>add(sum[p],v)));
+ const mag=v=>Math.hypot(v[0],v[1]),n=[0,0];sum.forEach(v=>add(n,v));
+ return{circ:circ.map(c=>Math.max(...c.map(mag))),phase:sum.map(mag),neutral:mag(n)};
+}
+/* Alicate: soma o que deixa de funcionar quando o fio é cortado (com os contatores como estão). */
+function clamp(plan,states,s,wireId){
+ const w=plan.dwires.find(x=>x.id===wireId);if(!w)return 0;
+ const pw=s.pot(s.find(nodeOf(plan,w.a,w.c)));if(!pw)return 0;
+ const cut={...plan,dwires:plan.dwires.filter(x=>x.id!==wireId)};
+ const r=solve(cut,states,s.mem,s.drop);
+ const still=k=>k.three?(()=>{const p=k.ends.map(n=>r.live.get(r.find(n)));return p.every(Boolean)&&new Set(p.map(x=>x.p)).size===3})()
+  :volt(r.use(r.find(k.ends[0])),r.use(r.find(k.ends[1])))>1;
+ const sum=[0,0],neutral=Math.hypot(pw[0],pw[1])<1;
+ for(const k of consumers(plan,s)){
+  if(still(k))continue;
+  let v;
+  if(k.three){if(neutral)continue;v=unit(pw[0],pw[1],k.A)}
+  else{
+   const[a,b]=k.ends.map(n=>s.pot(s.find(n))),A=k.W/volt(a,b);
+   if(neutral){const ph=Math.hypot(a[0],a[1])>1?a:b;v=unit(ph[0],ph[1],A)}
+   else{const o=volt(pw,a)<1?b:a;v=unit(pw[0]-o[0],pw[1]-o[1],A)}
+  }
+  sum[0]+=v[0];sum[1]+=v[1];
+ }
+ return Math.hypot(sum[0],sum[1]);
 }
 
 /* Monta fase, neutro, terra e retorno a partir das ligações do modo Simples. */
 function derive(plan){
+ retag(plan);
  const byId=new Map(plan.items.map(i=>[i.id,i])),adj=new Map(plan.items.map(i=>[i.id,[]]));
  for(const w of plan.wires){if(!adj.has(w.a.i)||!adj.has(w.b.i))continue;adj.get(w.a.i).push({id:w.b.i,c:w.c});adj.get(w.b.i).push({id:w.a.i,c:w.c})}
  const parent=new Map(),circ=new Map(),order=[];
@@ -233,7 +398,12 @@ function derive(plan){
  /* Puxa fase, neutro ou terra da peça mais próxima no caminho até o quadro. */
  const feed=(kind,c,id,t)=>{
   for(let p=id;p;p=parent.get(p)){
-   const src=byId.get(p).type==='qd'?{i:p,t:kind}:given.get(key(p,kind,c));
+   let src=given.get(key(p,kind,c));
+   if(byId.get(p).type==='qd'){
+    /* F sai da fase do disjuntor; em circuito de 2 polos o "neutro" é a segunda fase. */
+    const ph=phasesOf(plan,c);
+    src={i:p,t:kind==='F'?PHK[ph[0]]:kind==='N'&&polesOf(plan,c)===2?PHK[ph[1]]:kind};
+   }
    if(src){add(src,{i:id,t},c);if(!given.has(key(id,kind,c)))given.set(key(id,kind,c),{i:id,t});return}
   }
  };
@@ -244,6 +414,11 @@ function derive(plan){
   if(isBox(it.type))[...it.type].forEach((m,i)=>{if(isSocket(m))for(const k of['F','N','T'])feed(k,socketCircuit(c),id,i+k)});
   if(LOADS.includes(it.type)){const own=loadCircuit(c,it.type);for(const k of['F','N','T'])feed(k,own,id,k)}
   if(LAMPS.includes(it.type))feed('N',c,id,'N');
+  if(LOADS3.includes(it.type)){
+   const q=plan.items.find(i=>i.type==='qd'),three=plan.circuits.findIndex(x=>x.p===3);
+   const own=polesOf(plan,c)===3||three<0?c:three;
+   if(q&&netOf(plan).tri&&parent.get(id)){['U','V','W'].forEach((k,p)=>add({i:q.id,t:PHK[p]},{i:id,t:k},own));add({i:q.id,t:'T'},{i:id,t:'T'},own)}
+  }
  }
 
  /* Área de comando: caixas com tecla ligadas entre si sem passar pelo quadro. */
@@ -301,10 +476,10 @@ function derive(plan){
  return out;
 }
 
-/* Cor de cada fio detalhado, pelo que ele leva. */
+/* Cor de cada fio detalhado, pelo que ele leva. find = nets(plan,{},'power'). */
 function wireKind(plan,w,find){
  const n=find(nodeOf(plan,w.a,w.c));
- if(plan.circuits.some((_,i)=>find('F'+i)===n))return'F';
+ for(let p=0;p<(netOf(plan).tri?3:1);p++)if(plan.circuits.some((_,i)=>find('F'+i+'_'+p)===n))return PHK[p];
  if(n===find('N'))return'N';
  if(n===find('T'))return'T';
  const kinds=[w.a,w.b].map(e=>terminals(plan.items.find(i=>i.id===e.i)).find(t=>t.k===e.t).kind);
@@ -326,15 +501,18 @@ function suggest(watts,volts){
 
 /* Botão Conferir. */
 function check(plan,detailed,labelOf,roomOf){
+ retag(plan);
+ const cfg=netOf(plan);
  const out=[],wires=detailed?plan.dwires:plan.wires,items=plan.items;
  const name=i=>labelOf(i)+(roomOf(i)?' ('+roomOf(i)+')':'');
- const elec=items.filter(i=>i.type==='qd'||isBox(i.type)||LAMPS.includes(i.type)||LOADS.includes(i.type));
+ const elec=items.filter(i=>i.type==='qd'||isBox(i.type)||LAMPS.includes(i.type)||LOADS.includes(i.type)||LOADS3.includes(i.type)||CONTROL.includes(i.type));
  if(!elec.some(i=>i.type==='qd'))out.push('Falta colocar o quadro geral.');
  if(!plan.qg.geral)out.push('Quadro sem disjuntor geral.');
  if(!plan.qg.idr)out.push('Quadro sem IDR: sem proteção contra choque (importante em banheiro, cozinha, área e externo).');
  if(!plan.qg.dps)out.push('Quadro sem DPS: sem proteção contra surtos.');
  const linked=new Set(wires.flatMap(w=>[w.a.i,w.b.i]));
  elec.filter(i=>!linked.has(i.id)).forEach(i=>out.push(name(i)+' está sem nenhum fio.'));
+ if(!cfg.tri&&items.some(i=>LOADS3.includes(i.type)))out.push('Há carga trifásica, mas a rede do projeto é monofásica. Troque em Rede.');
  if(!detailed){
   const loads=items.filter(i=>LOADS.includes(i.type)),byC=c=>new Set(wires.filter(w=>w.c===c).flatMap(w=>[w.a.i,w.b.i]));
   loads.forEach(l=>{for(const c of new Set(wires.filter(w=>w.a.i===l.id||w.b.i===l.id).map(w=>w.c))){
@@ -355,18 +533,20 @@ function check(plan,detailed,labelOf,roomOf){
  }
  shorts.forEach(c=>out.push('Curto no circuito "'+plan.circuits[c].name+'": a fase encosta no neutro ou no terra.'));
  mixes.forEach(m=>{const[a,b]=m.split(',');out.push('Os circuitos "'+plan.circuits[a].name+'" e "'+plan.circuits[b].name+'" estão misturados.')});
- const direct=nets(plan,{},false);
+ const direct=nets(plan,{},false),power=nets(plan,{},'power');
  for(const it of items){
   const n=k=>direct(it.id+':'+k);
   if(LAMPS.includes(it.type)&&linked.has(it.id)){
    if(!lampOn[it.id])out.push(name(it)+' não acende em nenhuma posição dos interruptores.');
    else if(!lampOff[it.id])out.push(name(it)+' fica sempre acesa: falta interruptor na fase.');
-   if(n('N')!==direct('N')&&n('R')!==direct('N'))out.push(name(it)+': o neutro deve ir direto ao quadro, sem passar por interruptor.');
+   if(n('N')!==direct('N')&&n('R')!==direct('N')&&!plan.dwires.some(w=>(w.a.i===it.id||w.b.i===it.id)&&polesOf(plan,w.c)===2))out.push(name(it)+': o neutro deve ir direto ao quadro, sem passar por interruptor.');
   }
   const socket=(f,u,t,what)=>{
    const s=simulate(full,{});
+   const v=volt(s.use(s.find(f)),s.use(s.find(u)));
    if(s.find(f)===s.N&&s.live.has(s.find(u)))out.push(what+': fase e neutro estão invertidos.');
-   else if(!(s.live.has(s.find(f))&&s.find(u)===s.N))out.push(what+' está sem energia (confira fase e neutro).');
+   else if(!(s.live.has(s.find(f))&&v>1))out.push(what+' está sem energia (confira fase e neutro).');
+   else if(v>250)out.push(what+' está recebendo '+round(plan,v)+' V (duas fases).');
    if(s.find(t)!==s.T)out.push(what+' está sem terra.');
   };
   if(isBox(it.type))[...it.type].forEach((m,i)=>{if(isSocket(m)&&linked.has(it.id))socket(it.id+':'+i+'F',it.id+':'+i+'N',it.id+':'+i+'T',name(it)+(it.type.length>1?', módulo '+(i+1):''))});
@@ -374,16 +554,49 @@ function check(plan,detailed,labelOf,roomOf){
  }
  const s=simulate(full,{});
  items.filter(i=>LOADS.includes(i.type)).forEach(l=>{
-  const c=s.live.get(s.find(l.id+':F'));if(c===undefined)return;
-  const others=items.filter(i=>i.id!==l.id&&((LOADS.includes(i.type)&&s.find(i.id+':F')===s.find('F'+c))||(isBox(i.type)&&[...i.type].some((m,k)=>isSocket(m)&&s.find(i.id+':'+k+'F')===s.find('F'+c)))));
+  const at=s.live.get(s.find(l.id+':F'));if(!at)return;const c=at.c,mine=x=>{const y=s.live.get(s.find(x));return y&&y.c===c};
+  const others=items.filter(i=>i.id!==l.id&&((LOADS.includes(i.type)&&mine(i.id+':F'))||(isBox(i.type)&&[...i.type].some((m,k)=>isSocket(m)&&mine(i.id+':'+k+'F')))));
   if(others.length)out.push(name(l)+' divide o circuito "'+plan.circuits[c].name+'". Precisa de circuito próprio.');
  });
  const used=new Map();
- plan.dwires.forEach(w=>{const k=wireKind(plan,w,direct),c=plan.circuits[w.c],g=w.g||c.g;
+ plan.dwires.forEach(w=>{const k=wireKind(plan,w,power),c=plan.circuits[w.c],g=w.g||c.g;
   if(k!=='N'&&k!=='T'&&AMP[g]<c.a)used.set(w.c+':'+g,'Circuito "'+c.name+'": disjuntor de '+c.a+' A é grande demais para fio de '+fmt(g)+' mm².');
   const ends=[w.a,w.b].map(e=>items.find(i=>i.id===e.i));
   if(g<2.5&&ends.some(i=>LOADS.includes(i.type))||g<2.5&&[w.a,w.b].some((e,j)=>isBox(ends[j].type)&&isSocket(ends[j].type[+e.t[0]])))used.set('g'+w.c,'Circuito "'+c.name+'": tomada ou equipamento pede fio de 2,5 mm² ou mais.');
  });
+ /* ---- fases, disjuntores e corrente ---- */
+ if(cfg.tri)plan.circuits.forEach((c,i)=>{
+  const got=new Set(plan.dwires.filter(w=>w.c===i).flatMap(w=>[w.a,w.b]).filter(e=>items.find(x=>x.id===e.i).type==='qd').map(e=>PHK.indexOf(e.t)).filter(p=>p>=0));
+  const may=phasesOf(plan,i),extra=[...got].filter(p=>!may.includes(p));
+  if(extra.length)out.push('Circuito "'+c.name+'": há fio na fase '+extra.map(p=>PHN[p]).join(' e ')+', mas o disjuntor de '+polesOf(plan,i)+' polo(s) está em '+may.map(p=>PHN[p]).join(', ')+'.');
+ });
+ const all=simulate(full,Object.fromEntries(items.map(i=>[i.id,[]])),{force:true}),cur=currents(plan,all);
+ plan.circuits.forEach((c,i)=>{if(cur.circ[i]>c.a+.05)out.push('Circuito "'+c.name+'": '+fmt(cur.circ[i].toFixed(1))+' A passam no disjuntor de '+c.a+' A. Ele vai desarmar.')});
+ if(cfg.tri){const hi=Math.max(...cur.phase),lo=Math.min(...cur.phase);
+  if(hi>5&&(hi-lo)/hi>.3)out.push('Fases desequilibradas: '+cur.phase.map((a,p)=>PHN[p]+' '+fmt(a.toFixed(1))+' A').join(', ')+'.')}
+ /* ---- cargas trifásicas e partida ---- */
+ for(const it of items){
+  if(!cfg.tri||!LOADS3.includes(it.type)||!linked.has(it.id))continue;
+  const m=all.motors[it.id];
+  if(!m.ok)out.push(name(it)+' não recebe as três fases.');
+  else if(m.reverse&&it.type!=='carga3')out.push(name(it)+' gira ao contrário: troque duas fases de lugar.');
+  if(s.find(it.id+':T')!==s.T)out.push(name(it)+' está sem terra.');
+  if(it.type!=='carga3'&&!items.some(r=>r.type==='rele'&&['2','4','6'].some(k=>power(r.id+':'+k)===power(it.id+':U'))))out.push(name(it)+' está sem relé térmico para proteger contra sobrecarga.');
+ }
+ const cont=items.filter(i=>i.type==='contator'&&linked.has(i.id));
+ const starts=items.filter(i=>i.type==='bliga'&&linked.has(i.id)),stops=items.filter(i=>i.type==='bdesl'&&linked.has(i.id)),therm=items.filter(i=>i.type==='rele'&&linked.has(i.id));
+ for(const c of cont){
+  const mine=(st,mem)=>{const r=simulate({...full,items:items.map(i=>i.type==='contator'?{...i,on:[!!mem[i.id]]}:i)},{...Object.fromEntries(items.map(i=>[i.id,[]])),...Object.fromEntries(Object.entries(mem).map(([k,v])=>[k,[v]])),...st});return r};
+  if(!starts.length){if(!mine({},{}).engaged[c.id])out.push(name(c)+': a bobina (A1-A2) não é energizada.');continue}
+  const b=starts.find(b=>mine({[b.id]:[true]},{}).engaged[c.id]);
+  if(!b){out.push(name(c)+' não entra ao apertar o botão Liga. Confira A1, A2 e o comando.');continue}
+  const held=mine({[b.id]:[true]},{}).engaged;
+  if(mine({},{}).engaged[c.id])out.push(name(c)+' já entra sozinho, sem apertar Liga.');
+  else if(!mine({},held).engaged[c.id])out.push(name(c)+' desarma ao soltar o Liga: falta o selo (contato 13-14 em paralelo com o botão).');
+  if(stops.length&&stops.every(d=>mine({[d.id]:[true]},held).engaged[c.id]))out.push(name(c)+' não desliga com o botão Desliga.');
+  if(!stops.length)out.push(name(c)+': comando sem botão Desliga.');
+  if(therm.length&&therm.every(t=>mine({[t.id]:[true]},held).engaged[c.id]))out.push(name(c)+' continua ligado com o relé térmico desarmado: passe o comando pelo 95-96.');
+ }
  return[...new Set([...out,...used.values()])];
 }
 const fmt=n=>String(n).replace('.',',');
@@ -403,7 +616,7 @@ function plantSvg(C){
 const PLANT_ROOMS=[['Área',170,80],['Cozinha',215,255],['Sala',185,450],['Garagem',160,665],['Suíte',560,185],['Banho suíte',520,290],['Quarto 2',490,380],['Banho social',548,505],['Quarto 3',505,665]];
 const PLANT_AREAS=[['Área de serviço',40,40,330,150],['Cozinha',40,150,330,330],['Sala',40,330,330,560],['Garagem',40,560,330,760],['Corredor',330,40,400,760],['Suíte',400,40,640,220],['Banho suíte',400,220,640,300],['Quarto 2',400,300,640,470],['Banho social',400,470,640,550],['Quarto 3',400,550,640,760]];
 /* ===== tela ===== */
-const VERSION='2.3';
+const VERSION='2.4';
 const KEY='plano-eletrico:v2', OLD='plano-eletrico:v1';
 const $=s=>document.querySelector(s);
 const svg=$('#svg'),world=$('#world'),dlg=$('#dlg');
@@ -412,6 +625,7 @@ const snap=v=>Math.round(v/12)*12;
 
 const store=loadStore();
 let plan=null,undoStack=[],redoStack=[],mode='move',placing=null,sel=null,wireFrom=null,circuit=0,cat='Tomadas',only=-1,view={x:0,y:0,k:1};
+let meter={tool:'v',a:null,text:''},mainOff=false,dropped=[false,false,false],pen={c:'#e53935',thick:false,erase:false},stroke=null;
 
 function loadStore(){
  const read=k=>{try{return JSON.parse(localStorage.getItem(k))}catch(e){return null}};
@@ -422,20 +636,28 @@ function loadStore(){
 }
 function save(){try{localStorage.setItem(KEY,JSON.stringify(store))}catch(e){hint('Não consegui salvar neste aparelho. Faça um backup.')}}
 /* Enquanto ninguém mexe nos fios detalhados, eles acompanham os do Simples. */
-function sync(){if(plan&&!plan.manual)plan.dwires=derive(plan)}
+function sync(){if(!plan)return;retag(plan);if(!plan.manual)plan.dwires=derive(plan)}
 const touch=()=>{if(detailed())plan.manual=true};
 /* Plano usado no teste: no Simples, as ligações são completadas sozinhas. */
-const wired=()=>detailed()?plan:{...plan,dwires:derive(plan)};
+/* Comando de motor só existe no Detalhado, então vale ele mesmo no Simples. */
+const wired=()=>detailed()||plan.manual&&plan.items.some(i=>CONTROL.includes(i.type))?plan:{...plan,dwires:derive(plan)};
+const tri=()=>!!plan&&netOf(plan).tri;
+const dropNow=()=>mainOff?[true,true,true]:dropped;
+const sim=p=>simulate(p,null,{drop:dropNow()});
+/* Guarda quem ficou armado, para o selo do contator funcionar de um toque para o outro. */
+function latch(){if(!plan.items.some(i=>i.type==='contator'))return;const s=sim(wired());for(const i of plan.items)if(i.type==='contator')i.on=[s.engaged[i.id]]}
+const kname=k=>tri()&&k[0]==='F'?'fase '+PHN[PHK.indexOf(k)]:tri()&&k==='T'?'terra (PE)':KNAME[k];
+const netName=n=>({'220':'220 V monofásico','127':'127 V monofásico','380':'380/220 V trifásico','220t':'220/127 V trifásico'})[n];
 function commit(before){sync();undoStack.push(before);if(undoStack.length>80)undoStack.shift();redoStack=[];save();render()}
 function change(fn){const before=JSON.stringify(plan);fn();commit(before)}
 function setPlan(p){plan=store.plans[store.cur]=p}
-function restore(from,to){if(!from.length)return;to.push(JSON.stringify(plan));setPlan(JSON.parse(from.pop()));sel=wireFrom=null;save();render()}
+function restore(from,to){if(!from.length)return;to.push(JSON.stringify(plan));setPlan(JSON.parse(from.pop()));sel=wireFrom=meter.a=null;save();render()}
 const detailed=()=>store.set.detailed;
 const wiresKey=()=>detailed()?'dwires':'wires';
 const wires=()=>plan[wiresKey()];
 const byId=id=>plan.items.find(i=>i.id===id);
 
-const NAMES={lamp:'Lâmpada',led:'LED',painel:'Painel de LED',fita:'Fita de LED',qd:'Quadro geral',chuveiro:'Chuveiro',ar:'Ar-condicionado',tv:'TV',geladeira:'Geladeira',fogao:'Fogão',micro:'Micro-ondas',lavadora:'Lavadora',pc:'Computador',motor:'Motor do portão',cama:'Cama',sofa:'Sofá',porta:'Porta',janela:'Janela'};
+const NAMES={lamp:'Lâmpada',led:'LED',painel:'Painel de LED',fita:'Fita de LED',qd:'Quadro geral',chuveiro:'Chuveiro',ar:'Ar-condicionado',tv:'TV',geladeira:'Geladeira',fogao:'Fogão',micro:'Micro-ondas',lavadora:'Lavadora',pc:'Computador',motor:'Motor do portão',cama:'Cama',sofa:'Sofá',porta:'Porta',janela:'Janela',motor3:'Motor trifásico',bomba3:'Bomba trifásica',carga3:'Carga trifásica',contator:'Contator',rele:'Relé térmico',bliga:'Botão Liga',bdesl:'Botão Desliga',rff:'Relé falta de fase'};
 const MOD={T:'tomada',U:'tomada 20 A',I:'interruptor',P:'paralelo',X:'intermediário'};
 function labelOf(t){
  if(!isBox(t))return NAMES[t];
@@ -456,12 +678,14 @@ const CATS={
  'Luz':LAMPS,
  'Geral':['qd','chuveiro','ar'],
  'Aparelhos':DECOR,
- 'Portas':OPENINGS
+ 'Portas':OPENINGS,
+ 'Trifásico':[...LOADS3,...CONTROL]
 };
 
 function size(t){
  if(isBox(t))return[t.length*48+8,64];
- return{lamp:[40,40],led:[36,36],painel:[60,60],fita:[100,20],qd:[74,66],chuveiro:[52,56],ar:[76,44],tv:[110,18],geladeira:[76,80],fogao:[72,72],micro:[66,44],lavadora:[72,72],pc:[64,44],motor:[44,44],cama:[180,220],sofa:[220,90],porta:[100,100],janela:[144,18]}[t];
+ if(t==='qd'&&tri())return[110,66];
+ return{motor3:[90,90],bomba3:[90,90],carga3:[90,72],contator:[110,112],rele:[110,84],bliga:[56,72],bdesl:[56,72],rff:[100,80],lamp:[40,40],led:[36,36],painel:[60,60],fita:[100,20],qd:[74,66],chuveiro:[52,56],ar:[76,44],tv:[110,18],geladeira:[76,80],fogao:[72,72],micro:[66,44],lavadora:[72,72],pc:[64,44],motor:[44,44],cama:[180,220],sofa:[220,90],porta:[100,100],janela:[144,18]}[t];
 }
 const LIGHT={bg:'#fafaf7',ink:'#1b1b1f',soft:'#55555c',faint:'#a8a8a2',wall:'#9a9a96',fill:'#fff',dot:'#c9c9c2'};
 const DARK={bg:'#222225',ink:'#f0f0f2',soft:'#b8b8c0',faint:'#6c6c74',wall:'#66666e',fill:'#33333a',dot:'#45454c'};
@@ -469,7 +693,7 @@ const pal=()=>store.set.theme==='light'?LIGHT:DARK;
 
 function glyph(t,C,st){
  const S=`fill="none" stroke="${C.ink}" stroke-width="2" stroke-linecap="round"`,box=(w,h,f=C.fill,rx=7)=>`<rect x="${-w/2}" y="${-h/2}" width="${w}" height="${h}" rx="${rx}" fill="${f}" stroke="${C.ink}" stroke-width="2"/>`;
- const word=(s,y=5,sz=13,col=C.ink)=>`<text y="${y}" text-anchor="middle" font-size="${sz}" font-weight="700" font-family="sans-serif" fill="${col}">${s}</text>`;
+ const word=(s,y=5,sz=13,col=C.ink,x=0)=>`<text x="${x}" y="${y}" text-anchor="middle" font-size="${sz}" font-weight="700" font-family="sans-serif" fill="${col}">${s}</text>`;
  const[w,h]=size(t);
  if(isBox(t)){
   let g=box(w,h);
@@ -486,7 +710,15 @@ function glyph(t,C,st){
   case'led':return halo+`<circle r="17" fill="${lf}" stroke="${C.ink}" stroke-width="2"/>${word('LED',4,12,li)}`;
   case'painel':return halo+box(60,60,lf,3)+word('Painel',4,12,li);
   case'fita':return halo+box(100,18,lf,4)+`<g fill="${lit?'#a86f00':'#e0a800'}">${[-36,-18,0,18,36].map(x=>`<circle cx="${x}" cy="0" r="4"/>`).join('')}</g>`;
-  case'qd':return box(74,66,'#ffd978',4)+word('QG',0,18,'#1b1b1f');
+  case'qd':return box(w,66,'#ffd978',4)+word('QG',0,18,'#1b1b1f');
+  case'motor3':return box(90,90,C.fill,12)+`<circle r="22" fill="${st&&st.power?'#81c784':'none'}" stroke="${C.ink}" stroke-width="2"/>`+word('M 3~',5,13,st&&st.power?'#1b1b1f':C.ink)+(st&&st.turn?word(st.turn,6,17,C.ink,33):'');
+  case'bomba3':return box(90,90,C.fill,12)+`<circle r="22" fill="${st&&st.power?'#90caf9':'none'}" stroke="${C.ink}" stroke-width="2"/><path d="M0 -14C14 4 8 12 0 12S-14 4 0 -14Z" ${S}/>`+(st&&st.turn?word(st.turn,6,17,C.ink,33):'');
+  case'carga3':return box(90,72,st&&st.power?'#ffcc80':C.fill)+word('Carga 3~',5,13,st&&st.power?'#1b1b1f':C.ink);
+  case'contator':return box(110,112,C.fill,8)+`<rect x="-24" y="-16" width="48" height="32" rx="4" fill="${st&&st.eng?'#81c784':'none'}" stroke="${C.ink}" stroke-width="2"/>`+word('K',6,16,st&&st.eng?'#1b1b1f':C.ink);
+  case'rele':return box(110,84,C.fill,8)+word(st&&st.on&&st.on[0]?'DESARMOU':'Térmico',5,12,st&&st.on&&st.on[0]?'#e53935':C.ink);
+  case'bliga':return box(56,72,C.fill,10)+'<circle r="13" fill="#43a047"/>'+word('I',5,14,'#fff');
+  case'bdesl':return box(56,72,C.fill,10)+'<circle r="13" fill="#e53935"/>'+word('O',5,14,'#fff');
+  case'rff':return box(100,80,C.fill,8)+`<circle cx="34" cy="2" r="6" fill="${st&&st.eng?'#43a047':'#999'}"/>`+word('Falta fase',6,11);
   case'chuveiro':return box(52,56,st&&st.power?'#90caf9':C.fill,10)+`<path d="M-13 -8H13L8 -18H-8ZM-9 -3L-11 5M0 -3V6M9 -3L11 5" ${S}/>`;
   case'ar':return box(76,44,st&&st.power?'#90caf9':C.fill)+word('AR',0,14);
   case'porta':return`<rect x="-50" y="-11" width="100" height="22" fill="${C.bg}"/><path d="M-50 0V-100M-50 -100A100 100 0 0 1 50 0" fill="none" stroke="${C.soft}" stroke-width="2.5"/>`;
@@ -506,7 +738,7 @@ function route(w,det,kind){
  if(det&&w.a.i===w.b.i){const y=Math.max(a.y,b.y)+34;return[a,{x:a.x,y},{x:b.x,y},b]}
  if(!det)return wirePoints(w,a,b);
  /* Detalhado: cada tipo de fio corre numa "faixa" própria, para um não esconder o outro. */
- const off={F:-9,T:0,N:9,R:18}[kind],d=20+off,way=w.way;
+ const off={F:-9,T:0,N:9,R:18,F2:-18,F3:27}[kind],d=20+off,way=w.way;
  if(!way)return[a,{x:a.x,y:a.y+d},{x:b.x,y:a.y+d},b];
  if(way.axis==='y')return[a,{x:a.x,y:way.v+off},{x:b.x,y:way.v+off},b];
  return[a,{x:a.x,y:a.y+d},{x:way.v+off,y:a.y+d},{x:way.v+off,y:b.y+d},{x:b.x,y:b.y+d},b];
@@ -519,17 +751,23 @@ function middle(p){
 }
 const dOf=p=>'M'+p.map(q=>q.x+' '+q.y).join('L');
 
+const penColor=(c,C)=>c==='auto'?C.ink:c;
+const inkSvg=(k,C)=>`<path d="${dOf(Array.from({length:k.p.length/2},(_,i)=>({x:k.p[2*i],y:k.p[2*i+1]})))}${k.p.length===2?'l.1 0':''}" fill="none" stroke="${penColor(k.c,C)}" stroke-width="${k.w}" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>`;
 function drawing(ui,C){
- const det=detailed(),testing=ui&&mode==='test',sim=testing?simulate(wired()):null;
- const find=det?nets(plan,{},false):null;
+ const measuring=ui&&mode==='meter',det=detailed()||measuring,W=ui&&(mode==='test'||measuring)?wired():plan;
+ const testing=ui&&(mode==='test'||measuring),sim_=testing?sim(W):null;
+ const find=det?nets(W,{},'power'):null;
+ const list=det?W.dwires:plan.wires;
  let o=plan.base==='casa3'?plantSvg(C):'';
  for(const r of plan.rooms)o+=`<g data-room="${r.id}"><rect x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}" fill="${ui&&sel===r.id?'#cf8a1c22':'transparent'}"/><rect x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}" fill="none" stroke="${ui&&sel===r.id?'#cf8a1c':C.wall}" stroke-width="18"/></g>`;
  for(const r of plan.rooms){o+=txt(r.x+16,r.y+30,r.name,C,'font-weight="700" pointer-events="none"')+txt(r.x+16,r.y+48,fmt(r.w/PXM)+' × '+fmt(r.h/PXM)+' m',C,'pointer-events="none" opacity=".7"')}
  if(ui&&mode==='move'){const r=plan.rooms.find(r=>r.id===sel);if(r)o+=`<circle data-resize="${r.id}" cx="${r.x+r.w}" cy="${r.y+r.h}" r="${15/view.k}" fill="#cf8a1c"/>`}
  const order=[...plan.items].sort((a,b)=>rank(a.type)-rank(b.type));
  const drawItem=it=>{
-  const[hw,hh]=half(it),on=ui&&(sel===it.id||(!det&&wireFrom&&wireFrom.i===it.id));
-  const st={on:it.on,lit:sim&&sim.lit[it.id],power:sim&&(isBox(it.type)?[...it.type].map((_,i)=>sim.powered[it.id+':'+i]):sim.powered[it.id])};
+  const[hw,hh]=half(it),on=ui&&(sel===it.id&&mode==='move'||(!det&&wireFrom&&wireFrom.i===it.id));
+  const m3=sim_&&sim_.motors[it.id];
+  const st={on:it.on,lit:sim_&&sim_.lit[it.id],power:sim_&&(isBox(it.type)?[...it.type].map((_,i)=>sim_.powered[it.id+':'+i]):sim_.powered[it.id]),
+   eng:sim_&&(sim_.engaged[it.id]||sim_.rff[it.id]),turn:m3&&it.type!=='carga3'&&(m3.ok?(m3.reverse?'↺':'↻'):m3.missing?'⚠':'')};
   let g=`<g data-item="${it.id}" transform="translate(${it.x} ${it.y})">`;
   if(ui&&!OPENINGS.includes(it.type)){const m=Math.max(0,22/view.k-Math.min(hw,hh));g+=`<rect x="${-hw-m}" y="${-hh-m}" width="${2*(hw+m)}" height="${2*(hh+m)}" fill="transparent"/>`}
   if(on)g+=`<rect x="${-hw-7}" y="${-hh-7}" width="${2*hw+14}" height="${2*hh+14}" rx="9" fill="#cf8a1c33" stroke="#cf8a1c" stroke-width="3"/>`;
@@ -540,8 +778,8 @@ function drawing(ui,C){
  for(const it of order.filter(i=>rank(i.type)<2))o+=drawItem(it);
  /* A área de toque dos fios fica por baixo das peças, para o fio não roubar o toque delas. */
  let hits='',lines='',notes='';
- for(const w of wires()){
-  const kind=det?wireKind(plan,w,find):'',col=det?KCOL[kind]:CCOL[w.c],p=route(w,det,kind),d=dOf(p),on=ui&&sel===w.id;
+ for(const w of list){
+  const kind=det?wireKind(W,w,find):'',col=det?KCOL[kind]:CCOL[w.c],p=route(w,det,kind),d=dOf(p),on=ui&&sel===w.id;
   const dim=ui&&only>=0&&w.c!==only;
   if(ui&&!dim)hits+=`<path data-wire="${w.id}" d="${d}" fill="none" stroke="transparent" stroke-width="${20/view.k}"/>`;
   lines+=`<g pointer-events="none"${dim?' opacity=".08"':''}>${on?`<path d="${d}" fill="none" stroke="#cf8a1c" stroke-width="12" opacity=".5"/>`:''}<path d="${d}" fill="none" stroke="${col}" stroke-width="${det?3:4}" stroke-linejoin="round" stroke-linecap="round"/></g>`;
@@ -551,9 +789,10 @@ function drawing(ui,C){
  for(const it of order.filter(i=>rank(i.type)===2))o+=drawItem(it);
  o+=(det?lines:'')+notes;
  if(det)for(const it of order){
-  for(const t of terminals(it)){const p=termPos(it,t),on=ui&&wireFrom&&wireFrom.i===it.id&&wireFrom.t===t.k;
-   o+=`<g pointer-events="none">${on?`<circle cx="${p.x}" cy="${p.y}" r="13" fill="#cf8a1c"/>`:''}<circle cx="${p.x}" cy="${p.y}" r="7" fill="${KCOL[t.kind]||'#777'}" stroke="#fff" stroke-width="1.5"/><text x="${p.x}" y="${p.y+3.2}" text-anchor="middle" font-size="9" font-weight="700" font-family="sans-serif" fill="#fff">${t.label}</text></g>`}
+  for(const t of terminals(it)){const p=termPos(it,t),mark=measuring?meter.a:wireFrom,on=ui&&mark&&mark.i===it.id&&mark.t===t.k;
+   o+=`<g pointer-events="none">${on?`<circle cx="${p.x}" cy="${p.y}" r="13" fill="#cf8a1c"/>`:''}<circle cx="${p.x}" cy="${p.y}" r="7" fill="${KCOL[t.kind]||'#777'}" stroke="#fff" stroke-width="1.5"/><text x="${p.x}" y="${p.y+3.2}" text-anchor="middle" font-size="9" font-weight="700" font-family="sans-serif" fill="#fff">${tri()&&t.kind==='S'&&t.label==='R'?'Rt':t.label}</text></g>`}
  }
+ for(const k of plan.ink)o+=inkSvg(k,C);
  return o;
 }
 const rank=t=>OPENINGS.includes(t)?0:DECOR.includes(t)?1:2;
@@ -563,7 +802,7 @@ function renderCanvas(){
  $('#stage').style.background=C.bg;
  $('#dots').setAttribute('fill',C.dot);
  world.setAttribute('transform',`translate(${view.x} ${view.y}) scale(${view.k})`);
- world.innerHTML=(store.set.grid?'<rect x="-6000" y="-6000" width="12000" height="12000" fill="url(#grid)"/>':'')+drawing(true,C);
+ world.innerHTML=(store.set.grid?'<rect x="-6000" y="-6000" width="12000" height="12000" fill="url(#grid)"/>':'')+drawing(true,C)+(stroke?inkSvg(stroke,C):'');
 }
 function hint(msg){$('#hint').innerHTML=msg?`<span>${esc(msg)}</span>`:''}
 const chip=(label,act,on,dot)=>`<button class="chip${on?' on':''}" data-act="${act}">${dot?`<i style="background:${dot}"></i>`:''}${esc(label)}</button>`;
@@ -584,22 +823,30 @@ function render(){
  renderCanvas();
  $('#title').textContent=plan.name;
  $('#undo').disabled=!undoStack.length;$('#redo').disabled=!redoStack.length;
- const test=mode==='test',det=detailed();
- $('#tools').innerHTML=chip('Mover','move',mode==='move'&&!placing)+chip('Fio','wire',mode==='wire')+chip('Testar','test',test)+chip('Conferir','check')+chip(det?'Detalhado':'Simples','detail');
+ const test=mode==='test',measuring=mode==='meter',drawingMode=mode==='draw',det=detailed(),live=test||measuring;
+ $('#tools').innerHTML=chip('Mover','move',mode==='move'&&!placing)+chip('Fio','wire',mode==='wire')+chip('Testar','test',test)+chip('Medir','meter',measuring)+chip('Desenhar','draw',drawingMode)+chip('Conferir','check')+chip(det?'Detalhado':'Simples','detail');
  const filt=only<0?'Ver: todos':'Ver: '+plan.circuits[only].name;
+ const poles=i=>tri()?' · '+phasesOf(plan,i).map(p=>PHN[p]).join(''):'';
  let c='';
- if(test){
-  c=plan.circuits.map((x,i)=>{const s=simulate(wired()),trip=s&&s.tripped.includes(i);return chip((trip?'⚡ desarmou: ':x.on?'Ligado: ':'Desligado: ')+x.name,'brk'+i,false,trip?'#e53935':x.on?'#43a047':'#777')}).join('');
- }else if(mode==='wire')c=plan.circuits.map((x,i)=>chip(x.name,'c'+i,circuit===i,CCOL[i])).join('');
- else if(byId(sel))c=chip('Apagar','del')+chip('Nome','name')+chip('Girar','rot')+chip('Copiar','dup')+(byId(sel).type==='qd'?chip('Abrir quadro','qg'):'')+(LOADS.includes(byId(sel).type)?chip('Potência','power'):'');
+ if(live){
+  const s=sim(wired());
+  if(measuring)c=[['v','Multímetro'],['c','Continuidade'],['a','Alicate']].map(([k,n])=>chip(n,'mt'+k,meter.tool===k)).join('');
+  c+=chip(mainOff?'Geral: desligado':'Geral: ligado','main',false,mainOff?'#777':'#43a047');
+  if(tri())c+=PHN.map((n,p)=>chip(dropped[p]?'Sem fase '+n:'Fase '+n,'ph'+p,false,dropped[p]?'#777':KCOL[PHK[p]])).join('');
+  c+=plan.circuits.map((x,i)=>{const trip=s.tripped.includes(i);return chip((trip?'⚡ desarmou: ':x.on?'Ligado: ':'Desligado: ')+x.name,'brk'+i,false,trip?'#e53935':x.on?'#43a047':'#777')}).join('');
+ }else if(drawingMode){
+  const names={auto:'Preta/branca','#e53935':'Vermelha','#1e88e5':'Azul','#43a047':'Verde','#fdd835':'Amarela'};
+  c=INK.map((k,i)=>chip(names[k],'pen'+i,!pen.erase&&pen.c===k,penColor(k,pal()))).join('')+chip(pen.thick?'Grossa':'Fina','thick')+chip('Borracha','erase',pen.erase)+(plan.ink.length?chip('Limpar desenhos','clear'):'');
+ }else if(mode==='wire')c=plan.circuits.map((x,i)=>chip(x.name+(det?poles(i):''),'c'+i,circuit===i,CCOL[i])).join('');
+ else if(byId(sel)){const it=byId(sel);c=chip('Apagar','del')+chip('Nome','name')+chip('Girar','rot')+chip('Copiar','dup')+(it.type==='qd'?chip('Abrir quadro','qg'):'')+(hasPower(it)?chip(isBox(it.type)?'Na tomada':'Potência','power'):'')}
  else if(plan.rooms.some(r=>r.id===sel))c=chip('Apagar','del')+chip('Nome','name')+chip('Tamanho','size')+chip('Copiar','dup');
  else{const w=wires().find(w=>w.id===sel);if(w)c=chip('Apagar','del')+chip('Bitola e circuito','wire-edit',false,CCOL[w.c])+chip('Virar caminho','flip')+(w.way?chip('Caminho automático','auto'):'')}
- if(detailed()&&!test&&mode==='move'&&!sel&&plan.manual&&plan.wires.length)c+=chip('Refazer pelo Simples','redo-simple');
+ if(det&&mode==='move'&&!sel&&plan.manual&&plan.wires.length)c+=chip('Refazer pelo Simples','redo-simple');
  if(!c&&wires().length)c=chip(filt,'filter');else if(mode==='wire'||test)c+=chip(filt,'filter');
  $('#context').innerHTML=c;$('#context').hidden=!c;
- $('#cats').hidden=$('#pieces').hidden=test;
- if(!test){
-  const names=Object.keys(CATS).filter(n=>!(n==='Portas'&&plan.base)&&!(n==='Aparelhos'&&plan.base==='livre'));
+ $('#cats').hidden=$('#pieces').hidden=live||drawingMode;
+ if(!live&&!drawingMode){
+  const names=Object.keys(CATS).filter(n=>!(n==='Portas'&&plan.base)&&!(n==='Aparelhos'&&plan.base==='livre')&&!(n==='Trifásico'&&!tri()));
   if(plan.base==='')names.unshift('Cômodos');names.push('Meus');
   if(!names.includes(cat))cat='Tomadas';
   $('#cats').innerHTML=names.map(n=>chip(n,'k'+n,cat===n)).join('');
@@ -609,8 +856,11 @@ function render(){
   $('#pieces').innerHTML=h;
  }
  if(test){
-  {const s=simulate(wired());hint(!plan.items.some(i=>i.type==='qd')?'Coloque o quadro geral (em Geral)':!wires().length?'Ligue as peças com o botão Fio':!plan.qg.geral?'Disjuntor geral ausente: abra o quadro':s.tripped.length?'⚡ Curto! Disjuntor desarmado':s.mixed.length?'Atenção: circuitos misturados':'Toque nas teclas para ligar e desligar')}
- }else if(placing)hint('Toque no desenho para colocar');
+  const s=sim(wired()),m=Object.values(s.motors);
+  hint(!plan.items.some(i=>i.type==='qd')?'Coloque o quadro geral (em Geral)':!wired().dwires.length?'Ligue as peças com o botão Fio':!plan.qg.geral?'Disjuntor geral ausente: abra o quadro':s.tripped.length?'⚡ Curto! Disjuntor desarmado':s.chatter?'⚠ O contator está batendo: confira o comando':m.some(x=>x.missing)?'⚠ Motor com falta de fase':s.mixed.length?'Atenção: circuitos misturados':plan.items.some(i=>CONTROL.includes(i.type))?'Toque em Liga, Desliga ou no relé térmico':'Toque nas teclas para ligar e desligar');
+ }else if(measuring)hint(meter.text||(meter.tool==='a'?'Toque num fio':meter.a?'Toque no segundo ponto':meter.tool==='c'?'Desligue o geral e toque em dois pontos':'Toque em dois pontos'));
+ else if(drawingMode)hint(pen.erase?'Passe o dedo no desenho para apagar':plan.ink.length?'':'Desenhe com um dedo; dois dedos movem e dão zoom');
+ else if(placing)hint('Toque no desenho para colocar');
  else if(mode==='wire')hint(det?(wireFrom?'Toque na outra bolinha':'Toque numa bolinha'):(wireFrom?'Toque na outra peça':'Toque na primeira peça'));
  else hint(plan.items.length||plan.rooms.length||plan.base==='casa3'?'':plan.base==='livre'?'Toque numa peça e depois aqui':'Comece incluindo um cômodo');
 }
@@ -633,13 +883,19 @@ svg.addEventListener('pointerdown',e=>{
  clearTimeout(press);
  if(pts.size===2){
   if(drag&&drag.moved&&drag.before)setPlan(JSON.parse(drag.before));
-  drag=null;const[a,b]=[...pts.values()];
+  drag=null;stroke=null;const[a,b]=[...pts.values()];
   pinch={d:Math.hypot(a.x-b.x,a.y-b.y)||1,k:view.k,w:toWorld({x:(a.x+b.x)/2,y:(a.y+b.y)/2})};renderCanvas();return;
  }
  const t=e.target,w=toWorld(p),g=a=>t.closest(`[data-${a}]`)?.dataset[a];
+ if(mode==='draw'){
+  if(pinch)return;
+  drag={p,w,moved:false,kind:'draw',before:JSON.stringify(plan)};
+  if(pen.erase)rub(w);else stroke={id:uid(),c:pen.c,w:Math.min(100,Math.max(1,Math.round((pen.thick?9:3)/view.k*10)/10)),p:[Math.round(w.x),Math.round(w.y)]};
+  return renderCanvas();
+ }
  const item=g('item'),wire=g('wire'),room=g('room'),res=g('resize');
  drag={p,w,moved:false,view:{...view},kind:'pan',id:item||wire||room||null,hit:item?'item':wire?'wire':room?'room':null,module:null};
- if(placing||mode==='test')return;
+ if(placing||mode==='test'||mode==='meter')return;
  if(mode==='move'){
   if(res){drag.kind='resize';drag.id=res;drag.before=JSON.stringify(plan);return}
   if(item||(room&&sel===room)){const o=item?byId(item):plan.rooms.find(r=>r.id===room);drag.kind='move';drag.o={x:o.x,y:o.y};drag.before=JSON.stringify(plan)}
@@ -656,6 +912,11 @@ svg.addEventListener('pointermove',e=>{
   view.x=(a.x+b.x)/2-pinch.w.x*view.k;view.y=(a.y+b.y)/2-pinch.w.y*view.k;renderCanvas();return;
  }
  if(!drag)return;
+ if(drag.kind==='draw'){
+  const w=toWorld(p);
+  if(pen.erase)rub(w);else if(stroke&&stroke.p.length<4000){const x=Math.round(w.x),y=Math.round(w.y),n=stroke.p.length;if(x!==stroke.p[n-2]||y!==stroke.p[n-1])stroke.p.push(x,y)}
+  return renderCanvas();
+ }
  const dx=p.x-drag.p.x,dy=p.y-drag.p.y;
  if(!drag.moved&&Math.hypot(dx,dy)<9)return;
  if(!drag.moved){drag.moved=true;clearTimeout(press);if(drag.kind==='bend')drag.axis=Math.abs(dx)>Math.abs(dy)?'x':'y'}
@@ -676,6 +937,13 @@ function up(e){
  if(!pts.delete(e.pointerId))return;
  if(pinch){if(!pts.size)pinch=null;return}
  const d=drag;drag=null;if(!d)return;
+ if(d.kind==='draw'){
+  const k=stroke;stroke=null;
+  if(e.type==='pointercancel'){setPlan(JSON.parse(d.before));return render()}
+  if(k)plan.ink.push(k);
+  if(JSON.stringify(plan)!==d.before)commit(d.before);else render();
+  return;
+ }
  if(e.type==='pointercancel'){if(d.before)setPlan(JSON.parse(d.before));render();return}
  if(d.moved){
   if(d.before){if(JSON.stringify(plan)!==d.before){if(d.kind!=='bend')sel=d.id;commit(d.before)}else render()}
@@ -688,6 +956,15 @@ svg.addEventListener('wheel',e=>{
  e.preventDefault();const p=local(e),w=toWorld(p);
  view.k=K(view.k*Math.exp(-e.deltaY*.0015));view.x=p.x-w.x*view.k;view.y=p.y-w.y*view.k;renderCanvas();
 },{passive:false});
+
+/* Borracha: apaga o traço inteiro em que o dedo passar. Não mexe nas peças. */
+function rub(w){
+ const r=18/view.k;
+ const hit=k=>{const p=k.p;if(p.length===2)return Math.hypot(p[0]-w.x,p[1]-w.y)<r+k.w/2;
+  for(let i=0;i<p.length-2;i+=2){const ax=p[i],ay=p[i+1],bx=p[i+2]-ax,by=p[i+3]-ay,t=Math.max(0,Math.min(1,((w.x-ax)*bx+(w.y-ay)*by)/(bx*bx+by*by||1)));if(Math.hypot(ax+t*bx-w.x,ay+t*by-w.y)<r+k.w/2)return true}
+  return false};
+ plan.ink=plan.ink.filter(k=>!hit(k));
+}
 
 /* Encosta paredes de cômodos vizinhos e prende portas/janelas na parede. */
 function snapEdge(v,a,skip){
@@ -711,12 +988,23 @@ function tap(d){
  }
  if(mode==='test'){
   const it=d.hit==='item'&&byId(d.id);
-  if(it&&it.type==='qd')return qgDialog();
-  if(it&&isBox(it.type)){
+  if(!it)return;
+  if(it.type==='qd')return qgDialog();
+  const act=fn=>change(()=>{fn();latch()});
+  if(it.type==='rele')return act(()=>it.on=[!it.on[0]]);
+  /* Botão: aperta e solta. */
+  if(it.type==='bliga'||it.type==='bdesl')return act(()=>{it.on=[true];latch();it.on=[false]});
+  if(isBox(it.type)){
    const r=(it.rot||0)*Math.PI/180,lx=(d.w.x-it.x)*Math.cos(r)+(d.w.y-it.y)*Math.sin(r);
    const i=Math.max(0,Math.min(it.type.length-1,Math.floor((lx+it.type.length*24)/48)));
-   if(!isSocket(it.type[i]))return change(()=>{for(let k=0;k<=i;k++)it.on[k]=!!it.on[k];it.on[i]=!it.on[i]});
+   if(!isSocket(it.type[i]))return act(()=>{for(let k=0;k<=i;k++)it.on[k]=!!it.on[k];it.on[i]=!it.on[i]});
   }
+  return;
+ }
+ if(mode==='meter'){
+  if(meter.tool==='a'){if(d.hit==='wire')readClamp(d.id);return}
+  if(view.k<.9&&d.hit==='item'&&terminals(byId(d.id)).length)return pickTerm(byId(d.id),probe,meter.a?'Segunda ponta':'Primeira ponta');
+  const end=nearestTerm(d.w);if(end)probe(end);
   return;
  }
  if(mode==='wire'){
@@ -737,17 +1025,49 @@ function connect(end){
  else{
   const a=wireFrom;wireFrom=null;
   if(!wires().some(w=>w.c===circuit&&((same(w.a,a)&&same(w.b,end))||(same(w.a,end)&&same(w.b,a)))))
-   return change(()=>{touch();wires().push({id:uid(),a,b:end,c:circuit,g:0,way:null})});
+   return change(()=>{touch();
+    /* O primeiro fio de um circuito de 1 polo no quadro escolhe a fase dele. */
+    const qg=e=>e.t&&byId(e.i).type==='qd'&&PHK.includes(e.t),hot=[a,end].find(qg);
+    if(tri()&&hot&&polesOf(plan,circuit)===1&&!plan.dwires.some(w=>w.c===circuit&&(qg(w.a)||qg(w.b))))plan.circuits[circuit].ph=PHK.indexOf(hot.t);
+    wires().push({id:uid(),a,b:end,c:circuit,g:0,way:null})});
  }
  render();
 }
 function termName(it,t){
+ if(it.type==='qd')return{F:tri()?'Fase R':'Fase',F2:'Fase S',F3:'Fase T',N:'Neutro',T:tri()?'Terra (PE)':'Terra'}[t.k];
+ if(CONTROL.includes(it.type)||LOADS3.includes(it.type))return t.label==='T'?'Terra':'Borne '+t.label;
  const base={F:'Fase',N:'Neutro',T:'Terra'}[t.kind]||({E:'Entrada (E)',R:'Retorno (R)',C:'Comum (C)'}[t.label]||'Ligação '+t.label);
  return(isBox(it.type)&&it.type.length>1?MOD[it.type[+t.k[0]]].replace(/^./,c=>c.toUpperCase())+' '+(+t.k[0]+1)+' · ':'')+base;
 }
-function pickTerm(it){
- open(`<h2>${esc(itemName(it))}</h2><p class="muted">${wireFrom?'Onde termina o fio?':'De onde sai o fio?'}</p>`+terminals(it).map(t=>`<button class="btn" data-d="t" data-id="${t.k}"><span style="color:${KCOL[t.kind]||'#999'}">●</span> ${termName(it,t)}</button>`).join(''),
-  {t:k=>{close();connect({i:it.id,t:k})}},'Cancelar');
+function pickTerm(it,done,question){
+ open(`<h2>${esc(itemName(it))}</h2><p class="muted">${question||(wireFrom?'Onde termina o fio?':'De onde sai o fio?')}</p>`+terminals(it).map(t=>`<button class="btn" data-d="t" data-id="${t.k}"><span style="color:${KCOL[t.kind]||'#999'}">●</span> ${termName(it,t)}</button>`).join(''),
+  {t:k=>{close();(done||connect)({i:it.id,t:k})}},'Cancelar');
+}
+
+/* ===== medições ===== */
+const endName=e=>{const it=byId(e.i);return itemName(it)+', '+termName(it,terminals(it).find(t=>t.k===e.t))};
+function beep(){try{const a=beep.ctx||(beep.ctx=new AudioContext()),o=a.createOscillator(),g=a.createGain();o.frequency.value=2400;g.gain.value=.08;o.connect(g);g.connect(a.destination);o.start();o.stop(a.currentTime+.25)}catch(e){}if(navigator.vibrate)navigator.vibrate(60)}
+function probe(end){
+ if(!meter.a){meter.a=end;meter.text='';return render()}
+ const a=meter.a,w=wired();meter.a=null;
+ if(a.i===end.i&&a.t===end.t){meter.text='';return render()}
+ const where=' — '+endName(a)+' ↔ '+endName(end);
+ if(meter.tool==='v'){
+  const r=voltage(w,sim(w),a,end);
+  meter.text='⎓ '+r.v+' V'+(r.open?' (um ponto está solto ou desligado)':'')+where;
+ }else if(!mainOff&&plan.circuits.some(c=>c.on)){meter.text='Desligue o disjuntor geral antes de medir continuidade'}
+ else{const ok=continuity(w,statesOf(w),a,end);if(ok)beep();meter.text=(ok?'🔊 Bip: tem continuidade':'Sem continuidade')+where}
+ render();
+}
+function readClamp(id){
+ const w=wired(),s=sim(w),wire=w.dwires.find(x=>x.id===id);
+ /* No Simples o desenho mostra uma linha só: mede o fio de fase daquela ligação. */
+ let A=0,circ=0;
+ if(wire){A=clamp(w,statesOf(w),s,id);circ=wire.c}
+ else{const l=plan.wires.find(x=>x.id===id);if(!l)return;circ=l.c;const pair=w.dwires.filter(x=>[x.a.i,x.b.i].sort().join()===[l.a.i,l.b.i].sort().join());A=Math.max(0,...pair.map(x=>clamp(w,statesOf(w),s,x.id)))}
+ const c=plan.circuits[circ];
+ meter.text='Alicate: '+fmt(A.toFixed(A<10?2:1))+' A · '+c.name+(A>c.a+.05?' ⚠ acima do disjuntor de '+c.a+' A':'');
+ render();
 }
 
 function bounds(){
@@ -756,6 +1076,7 @@ function bounds(){
  plan.rooms.forEach(r=>add(r.x,r.y,r.x+r.w,r.y+r.h));
  plan.items.forEach(i=>{const[w,h]=half(i),l=(i.label||'').length*4;add(i.x-Math.max(w,l),i.y-h,i.x+Math.max(w,l),i.y+h+(i.label?24:0))});
  wires().forEach(w=>route(w,detailed(),'N').forEach(p=>add(p.x,p.y,p.x,p.y)));
+ plan.ink.forEach(k=>{for(let i=0;i<k.p.length;i+=2)add(k.p[i]-k.w,k.p[i+1]-k.w,k.p[i]+k.w,k.p[i+1]+k.w)});
  if(!xs.length)return null;
  const x=Math.min(...xs)-30,y=Math.min(...ys)-30;
  return{x,y,w:Math.max(...xs)+30-x,h:Math.max(...ys)+30-y};
@@ -768,13 +1089,16 @@ function fit(){
 }
 
 /* ===== janelas ===== */
-let onDlg={};
+let onDlg={},armed=false;
+/* O toque que abre uma janela não pode "vazar" e apertar um botão dela. */
+dlg.addEventListener('pointerdown',()=>armed=true);
 function open(html,handlers={},closeLabel='Fechar'){
+ if(!dlg.open)armed=false;
  onDlg=handlers;dlg.innerHTML=html+`<button class="btn" data-d="close">${closeLabel}</button>`;
  if(!dlg.open)dlg.showModal();dlg.scrollTop=0;
 }
 const close=()=>dlg.open&&dlg.close();
-dlg.addEventListener('click',e=>{const el=e.target.closest('[data-d]');if(!el)return;if(el.dataset.d==='close')return close();onDlg[el.dataset.d]?.(el.dataset.id,el)});
+dlg.addEventListener('click',e=>{if(!armed&&e.detail){e.preventDefault();return}const el=e.target.closest('[data-d]');if(!el)return;if(el.dataset.d==='close')return close();onDlg[el.dataset.d]?.(el.dataset.id,el)});
 dlg.addEventListener('change',e=>onDlg.change?.(e.target));
 const opts=(list,cur,label=v=>v)=>list.map(v=>`<option value="${v}"${v===cur?' selected':''}>${esc(label(v))}</option>`).join('');
 const ask=(l,v)=>{const r=prompt(l,v);return r===null?null:r.trim().slice(0,40)};
@@ -786,7 +1110,7 @@ function pressMenu(){
  const b=(a,l,c='')=>`<button class="btn${c}" data-d="a" data-id="${a}">${l}</button>`;
  open(`<h2>${esc(it?itemName(it):room?room.name:'Fio')}</h2>`+b('del','🗑 Apagar',' primary')+
   (w?b('wire-edit','Bitola e circuito')+b('flip','Virar caminho'):b('name','Nome')+b('dup','Copiar')+(it?b('rot','Girar'):b('size','Tamanho')))+
-  (it&&it.type==='qd'?b('qg','Abrir quadro'):'')+(it&&LOADS.includes(it.type)?b('power','Potência'):''),
+  (it&&it.type==='qd'?b('qg','Abrir quadro'):'')+(it&&hasPower(it)?b('power',isBox(it.type)?'Na tomada':'Potência'):''),
   {a:id=>{close();action(id)}},'Cancelar');
 }
 function action(a){
@@ -814,27 +1138,63 @@ function sizeDialog(id){
  open(`<h2>Tamanho: ${esc(r().name)}</h2>Largura (m)<input id="sw" type="number" step="0.1" min="1" max="30" value="${r().w/PXM}">Comprimento (m)<input id="sh" type="number" step="0.1" min="1" max="30" value="${r().h/PXM}">`,
   {change:()=>{const m=s=>{const v=parseFloat($(s).value);return v>=1&&v<=30?Math.round(v*10)*12:0};const W=m('#sw'),H=m('#sh');if(W&&H)change(()=>{r().w=W;r().h=H})}},'Pronto');
 }
+const hasPower=it=>LAMPS.includes(it.type)||LOADS.includes(it.type)||LOADS3.includes(it.type)||isBox(it.type)&&[...it.type].some(isSocket);
 function powerDialog(id){
- const it=byId(id),def=it.type==='ar'?1100:5500;
- const linked=wires().find(w=>w.a.i===id||w.b.i===id);
- open(`<h2>${esc(itemName(it))}</h2>Potência (W)<input id="pw" type="number" min="100" max="15000" step="100" value="${def}">Tensão<select id="pv">${opts([127,220],220,v=>v+' V')}</select>Circuito<select id="pc">${opts(plan.circuits.map((_,i)=>i),linked?linked.c:it.type==='ar'?5:3,i=>(plan.circuits[i]||{}).name)}</select><p id="pr"></p><button class="btn primary" data-d="use">Usar neste circuito</button><p class="muted">Sugestão para treino. Em obra real a bitola depende também da distância e da instalação; confira o manual do aparelho e um eletricista.</p>`,
-  {change:()=>show(),use:()=>{const s=calc(),c=+$('#pc').value;if(!s.a)return;change(()=>Object.assign(plan.circuits[c],{a:s.a,g:s.g}));close()}});
- const calc=()=>suggest(Math.max(0,+$('#pw').value||0),+$('#pv').value);
- function show(){const s=calc();$('#pr').innerHTML=s.a?`Corrente: <b>${fmt(s.amps.toFixed(1))} A</b><br>Disjuntor: <b>${s.a} A</b> · Fio: <b>${fmt(s.g)} mm²</b>`:'Potência alta demais para esta conta.'}
- show();$('#pw').oninput=show;
+ const it=byId(id),note='<p class="muted">Valores simulados, para treino. Em obra real confira a placa do aparelho, e a bitola depende também da distância e da instalação.</p>';
+ if(isBox(it.type)){
+  const mods=[...it.type].map((m,i)=>isSocket(m)?i:-1).filter(i=>i>=0),cur=i=>(it.plug||[])[i]||0;
+  const custom=v=>PLUGS.some(p=>p[1]===v)?'':v;
+  open(`<h2>O que está ligado?</h2>`+mods.map((i,n)=>`${mods.length>1?'Tomada '+(n+1):'Tomada'}<select data-pl="${i}">${PLUGS.map(([name,w])=>`<option value="${w}"${cur(i)===w?' selected':''}>${name}${w?' · '+w+' W':''}</option>`).join('')}<option value="x"${custom(cur(i))?' selected':''}>Outro valor</option></select><input type="number" data-pw="${i}" min="0" max="10000" step="50" placeholder="Outro valor (W)" value="${custom(cur(i))}">`).join('')+note,
+   {change:el=>{const d=el.dataset,i=+(d.pl??d.pw);if(d.pl!==undefined&&el.value==='x')return;change(()=>{it.plug=[0,1,2].map(cur);it.plug[i]=Math.min(10000,Math.max(0,+el.value||0))});if(d.pl!==undefined)dlg.querySelector(`[data-pw="${i}"]`).value=''}},'Pronto');
+  return;
+ }
+ const three=LOADS3.includes(it.type),load=LOADS.includes(it.type),cfg=netOf(plan);
+ const linked=wires().find(w=>w.a.i===id||w.b.i===id),volts=cfg.tri&&cfg.vll===220?220:cfg.vn;
+ open(`<h2>${esc(itemName(it))}</h2>Potência (W)<input id="pw" type="number" min="1" max="50000" step="${wattsOf(it)<100?1:100}" value="${wattsOf(it)}">`+
+  (load||three?`Circuito<select id="pc">${opts(plan.circuits.map((_,i)=>i),linked?linked.c:Math.max(0,three?plan.circuits.findIndex(c=>c.p===3):Math.min(it.type==='ar'?5:3,plan.circuits.length-1)),i=>(plan.circuits[i]||{}).name)}</select><p id="pr"></p><button class="btn primary" data-d="use">Usar esse disjuntor e fio</button>`:'')+note,
+  {change:el=>{if(el.id==='pw'){const v=+el.value;if(v>0&&v<=50000)change(()=>it.w=v)}show()},
+   use:()=>{const s=calc(),c=+$('#pc').value;if(!s.a)return;change(()=>Object.assign(plan.circuits[c],{a:s.a,g:s.g},three&&cfg.tri?{p:3}:{}));close()}});
+ const calc=()=>{const W=Math.max(0,+$('#pw').value||0);return three&&cfg.tri?suggest(W/(Math.sqrt(3)*(it.type==='carga3'?1:.7)),cfg.vll):suggest(W,volts)};
+ function show(){if(!$('#pr'))return;const s=calc();$('#pr').innerHTML=s.a?`Corrente: <b>${fmt(s.amps.toFixed(1))} A</b>${three&&cfg.tri?' por fase':' em '+volts+' V'}<br>Disjuntor: <b>${s.a} A</b> · Fio: <b>${fmt(s.g)} mm²</b>`:'Potência alta demais para esta conta.'}
+ show();if($('#pw'))$('#pw').oninput=show;
+}
+function setNet(v){
+ if(v===plan.net)return true;
+ if(!NETS[v].tri&&tri()){
+  const uses=plan.dwires.some(w=>[w.a,w.b].some(e=>(e.t==='F2'||e.t==='F3')&&byId(e.i).type==='qd'));
+  if((uses||plan.items.some(i=>LOADS3.includes(i.type)))&&!confirm('Passar para monofásico? Os fios das fases S e T serão apagados.'))return false;
+ }
+ dropped=[false,false,false];meter.a=null;
+ change(()=>{
+  plan.net=v;retag(plan);
+  plan.dwires=plan.dwires.filter(w=>[w.a,w.b].every(e=>terminals(byId(e.i)).some(t=>t.k===e.t)));
+  if(NETS[v].tri&&!plan.circuits.some(c=>c.p===3)&&plan.circuits.length<CCOL.length)plan.circuits.push({name:'Trifásico',a:16,g:2.5,on:true,p:3});
+  if(circuit>=plan.circuits.length)circuit=0;
+ });
+ return true;
+}
+const netSelect=()=>`Rede<select data-net>${opts(Object.keys(NETS),plan.net,netName)}</select>`;
+function netDialog(){
+ open(`<h2>Rede do projeto</h2>${netSelect()}<p class="muted">Vale só para este plano. No trifásico o quadro ganha as fases R, S e T e aparece a aba de peças Trifásico.</p>`,{change:el=>{if(!setNet(el.value))netDialog()}},'Pronto');
 }
 function qgDialog(){
- const q=plan.qg,s=detailed()?simulate(plan):null;
+ const q=plan.qg,three=tri(),s=sim(wired()),cur=currents(wired(),s),A=v=>fmt(v.toFixed(1))+' A';
  const dev=(k,n,d)=>`<label class="check"><input type="checkbox" data-q="${k}"${q[k]?' checked':''}><span>${n}<small>${d}</small></span></label>`;
- open(`<h2>Quadro geral por dentro</h2><h3>Proteção</h3>${dev('geral','Disjuntor geral','Desliga a casa toda')}<select data-geral>${opts(BREAKERS,q.geralA,v=>'Geral de '+v+' A')}</select>${dev('idr','IDR (DR)','Desarma com fuga de corrente, contra choque')}${dev('dps','DPS','Contra surtos, como os de raio')}${dev('prot','Protetor de tensão','Desliga se a tensão sair do normal')}
+ open(`<h2>Quadro geral por dentro</h2>${netSelect()}<p class="muted">Corrente agora: ${three?cur.phase.map((v,p)=>PHN[p]+' '+A(v)).join(' · ')+' · neutro '+A(cur.neutral):A(cur.phase[0])}</p><h3>Proteção</h3>${dev('geral',three?'Disjuntor geral tripolar':'Disjuntor geral','Desliga a casa toda')}<select data-geral>${opts(BREAKERS,q.geralA,v=>'Geral de '+v+' A')}</select>${dev('idr',three?'IDR tetrapolar':'IDR (DR)','Desarma com fuga de corrente, contra choque')}${dev('dps',three?'DPS (um por fase)':'DPS','Contra surtos, como os de raio')}${dev('prot','Protetor de tensão','Desliga se a tensão sair do normal')}
  <h3>Barramentos</h3>${dev('neutro','Barramento de neutro','Onde os neutros se juntam')}${dev('terra','Barramento de terra','Onde os terras se juntam')}${dev('pente','Barramento pente','Distribui a fase entre os disjuntores')}
  <h3>Automação</h3>${dev('contator','Contator','Chave acionada por bobina')}${dev('timer','Timer','Liga e desliga por horário')}
- <h3>Disjuntores dos circuitos</h3>`+plan.circuits.map((c,i)=>`<label class="check"><input type="checkbox" data-on="${i}"${c.on?' checked':''}><span class="grow"><span style="color:${CCOL[i]}">●</span> Circuito ${i+1}${s&&s.tripped.includes(i)?' — ⚡ desarmado por curto':''}<small>marcado = ligado</small></span></label><input type="text" maxlength="40" data-cn="${i}" value="${esc(c.name)}"><div class="row"><select data-ca="${i}">${opts(BREAKERS,c.a,v=>v+' A')}</select><select data-cg="${i}">${opts(GAUGES,c.g,v=>fmt(v)+' mm²')}</select></div>`).join('')+
+ <h3>Disjuntores dos circuitos</h3>`+plan.circuits.map((c,i)=>`<label class="check"><input type="checkbox" data-on="${i}"${c.on?' checked':''}><span class="grow"><span style="color:${CCOL[i]}">●</span> Circuito ${i+1}${s.tripped.includes(i)?' — ⚡ desarmado por curto':''}<small>marcado = ligado · agora ${A(cur.circ[i])}</small></span></label><input type="text" maxlength="40" data-cn="${i}" value="${esc(c.name)}"><div class="row"><select data-ca="${i}">${opts(BREAKERS,c.a,v=>v+' A')}</select><select data-cg="${i}">${opts(GAUGES,c.g,v=>fmt(v)+' mm²')}</select></div>`+
+  (three?`<div class="row"><select data-cp="${i}">${opts([1,2,3],polesOf(plan,i),v=>v+(v>1?' polos':' polo'))}</select><select data-cf="${i}"${polesOf(plan,i)===3?' disabled':''}>${polesOf(plan,i)===3?'<option>Fases R S T</option>':opts([0,1,2],phasesOf(plan,i)[0],p=>polesOf(plan,i)===2?'Fases '+PHN[p]+' '+PHN[(p+1)%3]:'Fase '+PHN[p])}</select></div>`:'')).join('')+
  (plan.circuits.length<CCOL.length?'<button class="btn" data-d="add">＋ Adicionar circuito</button>':'')+(plan.circuits.length>1?'<button class="btn" data-d="drop">Remover o último circuito</button>':''),
- {change:el=>{const d=el.dataset;change(()=>{
+ {change:el=>{const d=el.dataset,top=dlg.scrollTop;
+   if('net'in d){setNet(el.value);return qgDialog()}
+   change(()=>{
     if(d.q)plan.qg[d.q]=el.checked;else if('geral'in d)plan.qg.geralA=+el.value;
     else if(d.on)plan.circuits[d.on].on=el.checked;else if(d.cn)plan.circuits[d.cn].name=el.value.trim()||plan.circuits[d.cn].name;
-    else if(d.ca)plan.circuits[d.ca].a=+el.value;else if(d.cg)plan.circuits[d.cg].g=+el.value;})},
+    else if(d.ca)plan.circuits[d.ca].a=+el.value;else if(d.cg)plan.circuits[d.cg].g=+el.value;
+    else if(d.cp)plan.circuits[d.cp].p=+el.value;else if(d.cf)plan.circuits[d.cf].ph=+el.value;
+    latch()});
+   qgDialog();dlg.scrollTop=top},
   add:()=>{change(()=>plan.circuits.push({name:'Circuito '+(plan.circuits.length+1),a:20,g:2.5,on:true}));qgDialog()},
   drop:()=>{const i=plan.circuits.length-1;if([...plan.wires,...plan.dwires].some(w=>w.c===i))return alert('Esse circuito ainda tem fios.');circuit=0;only=-1;change(()=>plan.circuits.pop());qgDialog()}},'Pronto');
 }
@@ -847,16 +1207,16 @@ function materials(){
  const count=new Map(),add=(n,q=1)=>count.set(n,(count.get(n)||0)+q);
  for(const i of plan.items){
   if(isBox(i.type)){add('Caixa 4x2 com espelho');[...i.type].forEach(m=>add('Módulo de '+(m==='P'?'interruptor paralelo':MOD[m]==='interruptor'?'interruptor simples':m==='X'?'interruptor intermediário':MOD[m])))}
-  else if(LAMPS.includes(i.type)||LOADS.includes(i.type))add(NAMES[i.type]);
+  else if(LAMPS.includes(i.type)||LOADS.includes(i.type)||LOADS3.includes(i.type)||CONTROL.includes(i.type))add(NAMES[i.type]);
  }
- const q=plan.qg;if(plan.items.some(i=>i.type==='qd')){add('Quadro de distribuição');if(q.geral)add('Disjuntor geral '+q.geralA+' A');
-  for(const[k,n]of[['idr','IDR'],['dps','DPS'],['prot','Protetor de tensão'],['contator','Contator'],['timer','Timer'],['neutro','Barramento de neutro'],['terra','Barramento de terra'],['pente','Barramento pente']])if(q[k])add(n);
-  new Set(wires().map(w=>w.c)).forEach(c=>add('Disjuntor '+plan.circuits[c].a+' A'))}
- const det=detailed(),find=det?nets(plan,{},false):null,cable=new Map();
+ const q=plan.qg;if(plan.items.some(i=>i.type==='qd')){add('Quadro de distribuição');if(q.geral)add('Disjuntor geral '+(tri()?'tripolar ':'')+q.geralA+' A');
+  for(const[k,n]of[['idr',tri()?'IDR tetrapolar':'IDR'],['dps','DPS'],['prot','Protetor de tensão'],['contator','Contator'],['timer','Timer'],['neutro','Barramento de neutro'],['terra','Barramento de terra'],['pente','Barramento pente']])if(q[k])add(n,k==='dps'&&tri()?3:1);
+  new Set(wires().map(w=>w.c)).forEach(c=>add('Disjuntor '+(tri()?['monopolar ','bipolar ','tripolar '][polesOf(plan,c)-1]:'')+plan.circuits[c].a+' A'))}
+ const det=detailed(),find=det?nets(plan,{},'power'):null,cable=new Map();
  for(const w of wires()){
   const kind=det?wireKind(plan,w,find):'',g=w.g||plan.circuits[w.c].g,same=w.a.i===w.b.i;
   const m=same?.3:(pathLength(route(w,det,kind))/PXM+3)*1.1;
-  const k=fmt(g)+' mm²'+(det?' '+KNAME[kind]:'');cable.set(k,(cable.get(k)||0)+m);
+  const k=fmt(g)+' mm²'+(det?' '+kname(kind):'');cable.set(k,(cable.get(k)||0)+m);
  }
  const rows=m=>[...m].sort().map(([n,v])=>`<tr><td>${esc(n)}</td><td>${v}</td></tr>`).join('');
  const meters=new Map([...cable].map(([n,v])=>[n,Math.ceil(v)+' m']));
@@ -864,8 +1224,8 @@ function materials(){
   {copy:(_,el)=>{const t=[plan.name,...[...count,...meters].map(([n,v])=>n+': '+v)].join('\n');navigator.clipboard?.writeText(t).then(()=>el.textContent='Copiado ✓',()=>el.textContent='Não consegui copiar')}});
 }
 function menu(){
- open(`<h2>${esc(plan.name)}</h2><button class="btn" data-d="mat">Lista de material</button><button class="btn" data-d="qg">Quadro geral por dentro</button><button class="btn" data-d="png">Exportar imagem (PNG)</button><button class="btn" data-d="rename">Renomear plano</button><button class="btn" data-d="back">Salvar backup deste plano</button><button class="btn" data-d="set">Configurações</button><button class="btn" data-d="help">Como usar</button>`,
- {mat:materials,qg:qgDialog,set:settings,help,png:()=>{close();exportPng()},
+ open(`<h2>${esc(plan.name)}</h2><button class="btn" data-d="mat">Lista de material</button><button class="btn" data-d="qg">Quadro geral por dentro</button><button class="btn" data-d="net">Rede: ${netName(plan.net)}</button><button class="btn" data-d="png">Exportar imagem (PNG)</button><button class="btn" data-d="rename">Renomear plano</button><button class="btn" data-d="back">Salvar backup deste plano</button><button class="btn" data-d="set">Configurações</button><button class="btn" data-d="help">Como usar</button>`,
+ {mat:materials,qg:qgDialog,net:netDialog,set:settings,help,png:()=>{close();exportPng()},
   rename:()=>{const n=ask('Nome do plano:',plan.name);if(n){close();change(()=>plan.name=n)}},
   back:()=>{close();download(new Blob([JSON.stringify(plan)],{type:'application/json'}),fileName()+'.json')}});
 }
@@ -874,7 +1234,7 @@ function settings(){
  open(`<h2>Configurações</h2>Tema<select data-s="theme">${opts(['dark','light'],s.theme,v=>v==='dark'?'Tela escura':'Tela clara')}</select>${c('detailed','Fios detalhados','Bolinhas de fase, neutro, terra e retorno')}${c('gauge','Mostrar bitola','Número em mm² junto do fio')}${c('grid','Mostrar grade','Pontinhos de guia no fundo')}<h3>Aplicativo</h3><p class="muted">Versão ${VERSION}</p><button class="btn" data-d="look">Procurar atualização</button><p id="upmsg" class="muted" aria-live="polite"></p>`,
   {look:lookForUpdate,change:el=>{s[el.dataset.s]=el.type==='checkbox'?el.checked:el.value;wireFrom=sel=null;fromDetailed();document.documentElement.dataset.theme=s.theme;save();render()}},'Pronto');
 }
-function help(){open(`<h2>Como usar</h2><ul><li>Toque numa peça embaixo e depois no desenho.</li><li><b>Segure</b> uma peça, fio ou cômodo para apagar.</li><li>Arraste com um dedo no vazio para andar; dois dedos para o zoom.</li><li><b>Fio:</b> toque no começo e no fim.</li><li>Para passar o fio pela parede, toque nele, depois arraste.</li><li>Os fios do <b>Simples</b> aparecem completos no <b>Detalhado</b>. Se você mexer no detalhado, ele passa a ser seu.</li><li>No detalhado: E é a entrada do interruptor e R o retorno. No paralelo, C é o comum e 1 e 2 são os retornos.</li><li><b>Testar:</b> toque nas teclas para acender.</li></ul>`)}
+function help(){open(`<h2>Como usar</h2><ul><li>Toque numa peça embaixo e depois no desenho.</li><li><b>Segure</b> uma peça, fio ou cômodo para apagar.</li><li>Arraste com um dedo no vazio para andar; dois dedos para o zoom.</li><li><b>Fio:</b> toque no começo e no fim.</li><li>Para passar o fio pela parede, toque nele, depois arraste.</li><li>Os fios do <b>Simples</b> aparecem completos no <b>Detalhado</b>. Se você mexer no detalhado, ele passa a ser seu.</li><li>No detalhado: E é a entrada do interruptor e R o retorno. No paralelo, C é o comum e 1 e 2 são os retornos.</li><li><b>Testar:</b> toque nas teclas para acender.</li><li><b>Medir:</b> multímetro e continuidade em duas bolinhas; alicate num fio. Em <b>Na tomada</b> e <b>Potência</b> você escolhe o consumo.</li><li><b>Desenhar:</b> canetas e borracha; os riscos saem na imagem exportada.</li><li><b>Trifásico:</b> menu ☰, Rede. A partida de motor se liga no Detalhado.</li></ul>`)}
 function customDialog(){
  const s=(n,v)=>`<select id="m${n}">${opts(['','T','U','I','P','X'],v,m=>m?MOD[m]:'(vazio)')}</select>`;
  open(`<h2>Monte seu conjunto</h2>${s(1,'I')}${s(2,'T')}${s(3,'')}<button class="btn primary" data-d="mk">Salvar conjunto</button>`,
@@ -897,7 +1257,7 @@ const fileName=()=>plan.name.replace(/[^\p{L}\p{N} _-]/gu,'').trim()||'plano';
 function exportPng(){
  const b=bounds();if(!b)return alert('O plano ainda está vazio.');
  const C=LIGHT,det=detailed(),used=[...new Set(wires().map(w=>w.c))].sort((a,b)=>a-b);
- const legend=det?Object.keys(KCOL).map(k=>[KCOL[k],KNAME[k]]):used.map(c=>[CCOL[c],plan.circuits[c].name]);
+ const legend=det?['F','F2','F3','N','T','R'].filter(k=>tri()||k!=='F2'&&k!=='F3').map(k=>[KCOL[k],kname(k)]):used.map(c=>[CCOL[c],plan.circuits[c].name]);
  const W=Math.max(b.w,360),H=b.h+60+legend.length*26;
  const leg=legend.map(([col,n],i)=>`<path d="M${b.x+20} ${b.y+b.h+54+i*26}h36" stroke="${col}" stroke-width="5"/>`+txt(b.x+68,b.y+b.h+59+i*26,n,C)).join('');
  const s=Math.min(2,3500/Math.max(W,H));
@@ -920,7 +1280,7 @@ function home(){
  <h2>Mais</h2><button class="btn" data-home="set">Configurações</button><button class="btn" data-home="load">Abrir um backup</button><button class="btn" data-home="help">Como usar</button><p class="muted">Versão ${VERSION}</p>`;
 }
 function use(id){
- store.cur=id;plan=store.plans[id];undoStack=[];redoStack=[];sel=wireFrom=placing=null;mode='move';only=-1;circuit=0;cat=plan.base?'Tomadas':'Cômodos';
+ store.cur=id;plan=store.plans[id];undoStack=[];redoStack=[];sel=wireFrom=placing=null;mode='move';meter.a=null;meter.text='';mainOff=false;dropped=[false,false,false];stroke=null;only=-1;circuit=0;cat=plan.base?'Tomadas':'Cômodos';
  $('#home').hidden=true;$('#app').hidden=false;save();render();fit();
 }
 function create(base){
@@ -945,9 +1305,16 @@ $('#app').addEventListener('click',e=>{
  const el=e.target.closest('[data-act],[data-piece]');if(!el)return;
  if(el.dataset.piece){placing=placing===el.dataset.piece?null:el.dataset.piece;mode='move';sel=wireFrom=null;return render()}
  const a=el.dataset.act;
- if(a==='move'||a==='wire'||a==='test'){mode=a;placing=sel=wireFrom=null}
+ if(['move','wire','test','meter','draw'].includes(a)){mode=a;placing=sel=wireFrom=meter.a=null;meter.text=''}
+ else if(a.startsWith('mt')){meter.tool=a[2];meter.a=null;meter.text=''}
+ else if(a==='main'){mainOff=!mainOff;meter.text='';latch();save()}
+ else if(/^ph\d$/.test(a)){dropped[a[2]]=!dropped[a[2]];meter.text='';latch();save()}
+ else if(/^pen\d$/.test(a)){pen.c=INK[a.slice(3)];pen.erase=false}
+ else if(a==='thick')pen.thick=!pen.thick;
+ else if(a==='erase')pen.erase=!pen.erase;
+ else if(a==='clear'){if(!confirm('Apagar todos os desenhos deste plano?'))return;return change(()=>plan.ink=[])}
  else if(/^c\d+$/.test(a))circuit=+a.slice(1);
- else if(/^brk\d+$/.test(a))return change(()=>{const c=plan.circuits[a.slice(3)];c.on=!c.on});
+ else if(/^brk\d+$/.test(a)){meter.text='';return change(()=>{const c=plan.circuits[a.slice(3)];c.on=!c.on;latch()})}
  else if(a==='detail'){store.set.detailed=!detailed();sel=wireFrom=null;fromDetailed();save()}
  else if(a==='redo-simple'){if(!confirm('Trocar os fios detalhados pelos que saem do Simples?'))return;return change(()=>plan.manual=false)}
  else if(a==='filter'){only=only>=plan.circuits.length-1?-1:only+1;sel=null}
